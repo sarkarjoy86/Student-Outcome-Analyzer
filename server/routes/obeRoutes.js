@@ -24,6 +24,7 @@ import POAttainment from "../models/POAttainment.js";
 import COPORequest from "../models/COPORequest.js";
 import { syncAllStudentsLongitudinalPO } from "./poRecommendationRoutes.js";
 import { logActivity } from "../utils/activityLogger.js";
+import { buildSnapshotForOffering } from "../utils/coResolver.js";
 import { recalculateAttainments, isStudentInSection } from "./teacherRoutes.js";
 import multer from "multer";
 import * as XLSX from "xlsx";
@@ -667,11 +668,14 @@ router.put("/sessions/:id", requireAuth, async (req, res) => {
     const { semesterName, academicYear, status } = req.body;
     const updateData = {};
 
+    // ── We always need currentSession for snapshot transition detection,
+    //    so fetch it upfront (replaces the conditional fetch below).
+    const currentSession = await AcademicSession.findById(req.params.id);
+    if (!currentSession) {
+      return res.status(404).json({ message: "Academic session not found." });
+    }
+
     if (semesterName !== undefined || academicYear !== undefined) {
-      const currentSession = await AcademicSession.findById(req.params.id);
-      if (!currentSession) {
-        return res.status(404).json({ message: "Academic session not found." });
-      }
       const checkSemester = semesterName !== undefined ? semesterName.trim() : currentSession.semesterName;
       const checkYear = academicYear !== undefined ? parseInt(academicYear, 10) : currentSession.academicYear;
 
@@ -693,13 +697,111 @@ router.put("/sessions/:id", requireAuth, async (req, res) => {
 
     if (status !== undefined) {
       updateData.status = status;
-      // Consistency rule: Only ONE active session allowed.
-      // If updating this session to active, automatically mark all other active sessions as completed.
+
+      const previousStatus = currentSession.status;
+      const isCompletingNow = status === "completed" && previousStatus !== "completed";
+      const isRevertingToActive = status === "active" && previousStatus === "completed";
+
+      // ── Consistency rule: Only ONE active session allowed.
+      //    If activating this session, auto-complete all other active sessions.
       if (status === "active") {
         await AcademicSession.updateMany(
           { _id: { $ne: req.params.id }, status: "active" },
           { $set: { status: "completed" } }
         );
+      }
+
+      // ── TRANSITION A: active/inactive → completed
+      //    Take a CO snapshot for every offering in this session.
+      if (isCompletingNow) {
+        try {
+          const offerings = await CourseOffering.find({ semester: req.params.id });
+
+          if (offerings.length > 0) {
+            // FIX 1 — N+1 prevention: collect all unique course IDs first,
+            // then fetch ALL their CourseOutcomes in a single $in query.
+            const uniqueCourseIds = [...new Set(
+              offerings.map((o) => o.course.toString())
+            )];
+
+            const allCOs = await CourseOutcome.find({
+              course: { $in: uniqueCourseIds },
+            }).lean();
+
+            // Build an in-memory map: courseId → [CO docs] for O(1) lookup in loop
+            const cosByCourse = {};
+            allCOs.forEach((co) => {
+              const key = co.course.toString();
+              if (!cosByCourse[key]) cosByCourse[key] = [];
+              cosByCourse[key].push(co);
+            });
+
+            // Also pre-fetch course documents for coPoMapping (another $in — no N+1)
+            const courseDocs = await Course.find({
+              _id: { $in: uniqueCourseIds },
+            }).lean();
+            const courseById = {};
+            courseDocs.forEach((c) => { courseById[c._id.toString()] = c; });
+
+            // Now iterate offerings — all data is already in memory
+            for (const offering of offerings) {
+              // Idempotency guard: never overwrite an existing snapshot
+              if (offering.coSnapshot && offering.coSnapshot.length > 0) continue;
+
+              const courseId  = offering.course.toString();
+              const course    = courseById[courseId];
+              const courseCOs = cosByCourse[courseId] || [];
+
+              if (!course) {
+                console.warn(`[CO Snapshot] Course ${courseId} not found — skipping offering ${offering._id}`);
+                continue;
+              }
+
+              // buildSnapshotForOffering mutates the offering doc in-place.
+              // Fix 3 (markModified) is handled inside this utility function.
+              buildSnapshotForOffering(offering, course, courseCOs);
+              await offering.save();
+            }
+
+            console.log(
+              `[CO Snapshot] ✅ Snapshot taken for ${offerings.length} offering(s) in session ${req.params.id}`
+            );
+          }
+        } catch (snapshotErr) {
+          console.error("[CO Snapshot] ❌ Snapshot failed — aborting session completion:", snapshotErr);
+          return res.status(500).json({
+            message: "Failed to take CO snapshot. Session status was NOT changed. Please retry.",
+            error: snapshotErr.message,
+          });
+        }
+      }
+
+      // ── TRANSITION B: completed → active  (accidental completion revert)
+      //    Clear the CO snapshot from all offerings so they return to live mode.
+      if (isRevertingToActive) {
+        try {
+          const offerings = await CourseOffering.find({ semester: req.params.id });
+
+          for (const offering of offerings) {
+            // Only clear if a snapshot actually exists (avoid unnecessary saves)
+            if (!offering.coSnapshot && !offering.coPoMappingSnapshot) continue;
+
+            offering.coSnapshot           = undefined;
+            offering.coPoMappingSnapshot  = undefined;
+            offering.coSnapshotTakenAt    = null;
+            offering.markModified("coSnapshot");
+            offering.markModified("coPoMappingSnapshot");
+            await offering.save();
+          }
+
+          console.log(
+            `[CO Snapshot] ♻️  Snapshot cleared for ${offerings.length} offering(s) — session ${req.params.id} reverted to active`
+          );
+        } catch (revertErr) {
+          // Revert failure is non-fatal for the session update itself,
+          // but we log it prominently so it can be manually fixed if needed.
+          console.error("[CO Snapshot] ⚠️  Snapshot clear failed (session will still be set to active):", revertErr);
+        }
       }
     }
 

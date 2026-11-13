@@ -29,7 +29,7 @@ export default defineConfig({
       },
     },
   },
-  base: '/Student-Outcome-Analyzer/',
+  base: '/',
   build: {
     chunkSizeWarningLimit: 1200,
     rollupOptions: {

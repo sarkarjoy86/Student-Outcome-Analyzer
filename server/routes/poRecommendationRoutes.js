@@ -13,6 +13,7 @@ import StudentMarks from '../models/StudentMarks.js';
 import StudentLongitudinalPO from '../models/StudentLongitudinalPO.js';
 import PORecommendation from '../models/PORecommendation.js';
 import CourseOutcome from '../models/CourseOutcome.js';
+import { getEffectiveCOs, getEffectiveCoPoMapping } from '../utils/coResolver.js';
 
 const router = express.Router();
 
@@ -126,10 +127,12 @@ export async function calculateAndSyncStudentPO(studentIdOrDbId, targetThreshold
       marksMap[m.assessment.toString()] = m;
     });
 
-    // Fetch registered course outcomes for this course to get descriptions
-    const registeredCOs = await CourseOutcome.find({ course: course._id }).lean();
+    // Fetch effective course outcomes — frozen snapshot if semester is completed,
+    // live global CourseOutcome docs if semester is still active. (CO Versioning)
+    // getEffectiveCOs also populates mappedPOs on the live path (Fix 2 — consistent shape).
+    const effectiveCOs = await getEffectiveCOs(offering, course);
     const coDescMap = {};
-    registeredCOs.forEach(item => {
+    effectiveCOs.forEach(item => {
       coDescMap[norm(item.code)] = item.description;
     });
 
@@ -203,31 +206,10 @@ export async function calculateAndSyncStudentPO(studentIdOrDbId, targetThreshold
     totalCreditPoints += gp * creditHours;
     totalAttemptedCredits += creditHours;
 
-    // Deep-merge CO-PO mappings from master course and course offering
-    const mergedMapping = {};
-    const masterMap = course.coPoMapping || {};
-    Object.keys(masterMap).forEach(co => {
-      const normCo = norm(co);
-      if (!mergedMapping[normCo]) mergedMapping[normCo] = {};
-      const poMap = masterMap[co] || {};
-      Object.keys(poMap).forEach(po => {
-        if (poMap[po] === 1 || poMap[po] === true) {
-          mergedMapping[normCo][norm(po)] = 1;
-        }
-      });
-    });
-
-    const offMap = offering.coPoMapping || {};
-    Object.keys(offMap).forEach(co => {
-      const normCo = norm(co);
-      if (!mergedMapping[normCo]) mergedMapping[normCo] = {};
-      const poMap = offMap[co] || {};
-      Object.keys(poMap).forEach(po => {
-        if (poMap[po] === 1 || poMap[po] === true) {
-          mergedMapping[normCo][norm(po)] = 1;
-        }
-      });
-    });
+    // Get effective CO-PO mapping — frozen snapshot if semester is completed,
+    // live deep-merge of course + offering maps if semester is still active.
+    // getEffectiveCoPoMapping is a drop-in replacement: same shape, same math. (CO Versioning)
+    const mergedMapping = getEffectiveCoPoMapping(offering, course);
 
     // Attach mapped POs to each evaluated CO
     coDetailsList.forEach(coItem => {
