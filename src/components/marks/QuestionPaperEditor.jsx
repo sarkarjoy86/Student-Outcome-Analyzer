@@ -2026,17 +2026,17 @@ function generateExamPaperStructureHtml(parts = [], questionsList = [], isBorder
           }
 
           if (tagStr) {
-            const tagSpan = `<span class="co-bloom-tag" style="font-weight:bold;margin-left:6px;">${tagStr}</span>`
+            const tagSpan = `<span class="co-bloom-tag" style="font-family:'Times New Roman',Times,serif;font-size:12pt;font-weight:bold;display:inline;">${tagStr}</span>`
             if (/<\/(p|div)>\s*$/i.test(unwrapped)) {
-              return unwrapped.replace(/<\/(p|div)>\s*$/i, `&nbsp;${tagSpan}</$1>`)
+              return unwrapped.replace(/<\/(p|div)>\s*$/i, `<br>${tagSpan}</$1>`)
             } else {
-              return `${unwrapped}&nbsp;${tagSpan}`
+              return `${unwrapped}<br>${tagSpan}`
             }
           }
           return unwrapped
         } else {
           if (tagStr) {
-            return `<span class="co-bloom-tag" style="font-weight:bold;">${tagStr}</span>`
+            return `<span class="co-bloom-tag" style="font-family:'Times New Roman',Times,serif;font-size:12pt;font-weight:bold;display:inline;">${tagStr}</span>`
           }
           return `<br>`
         }
@@ -2057,7 +2057,7 @@ function generateExamPaperStructureHtml(parts = [], questionsList = [], isBorder
         if (hasAnySubQ) {
           html += `<td class="col-subq-cell" style="${bd}${sW}${vt}${sPad}white-space:nowrap;">${subLabel || '&nbsp;'}</td>`
         }
-        html += `<td class="col-content-cell" style="${bd}${vt}${cPad}min-height:50px;height:55px;">${cellHtml}</td>`
+        html += `<td class="col-content-cell" style="${bd}${vt}${cPad}min-height:40px;">${cellHtml}</td>`
         html += `<td class="col-marks-cell" style="${bd}${mW}${vt}${mPad}font-weight:bold;white-space:nowrap;">${markDisplay}</td>`
         html += `</tr>`
 
@@ -2090,7 +2090,7 @@ function generateExamPaperStructureHtml(parts = [], questionsList = [], isBorder
           if (hasAnySubQ) {
             html += `<td class="col-subq-cell" style="${bd}${sW}${vt}${sPad}">&nbsp;</td>`
           }
-          html += `<td class="col-content-cell" style="${bd}${vt}${cPad}min-height:50px;height:55px;">${orCellHtml}</td>`
+          html += `<td class="col-content-cell" style="${bd}${vt}${cPad}min-height:40px;">${orCellHtml}</td>`
           html += `<td class="col-marks-cell" style="${bd}${mW}${vt}${mPad}font-weight:bold;white-space:nowrap;">${orMarkDisplay}</td>`
           html += `</tr>`
         }
@@ -2143,7 +2143,7 @@ function generateExamPaperStructureHtml(parts = [], questionsList = [], isBorder
           if (hasAnySubQ) {
             html += `<td class="col-subq-cell" style="${bd}${sW}${vt}${sPad}${effectiveSubCount > 1 ? 'font-weight:bold;' : ''}white-space:nowrap;">${subLabel || '&nbsp;'}</td>`
           }
-          html += `<td class="col-content-cell" style="${bd}${vt}${cPad}min-height:50px;height:55px;">${orCellHtml}</td>`
+          html += `<td class="col-content-cell" style="${bd}${vt}${cPad}min-height:40px;">${orCellHtml}</td>`
           html += `<td class="col-marks-cell" style="${bd}${mW}${vt}${mPad}font-weight:bold;white-space:nowrap;">${orMarkDisplay}</td>`
           html += `</tr>`
 
@@ -7409,7 +7409,7 @@ Equation description: "${aiEquationPrompt}"`
 
       if (contentCell && editPanel.contains(contentCell)) {
         // Tag HTML (bold font, clean spacing)
-        const tagHtml = `<span class="co-bloom-tag" style="font-weight:bold;margin-left:6px;">${tagStr}</span>`
+        const tagHtml = `<span class="co-bloom-tag" style="font-family:'Times New Roman',Times,serif;font-size:12pt;font-weight:bold;display:block;margin-top:2px;">${tagStr}</span>`
 
         const cleanManualTags = (str = '') => {
           return str

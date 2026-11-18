@@ -13,6 +13,9 @@ import StudentMarks from '../models/StudentMarks.js';
 import StudentLongitudinalPO from '../models/StudentLongitudinalPO.js';
 import PORecommendation from '../models/PORecommendation.js';
 import CourseOutcome from '../models/CourseOutcome.js';
+import LabAssessmentConfig from '../models/LabAssessmentConfig.js';
+import LabEvaluationCO from '../models/LabEvaluationCO.js';
+import LabStudentMarks from '../models/LabStudentMarks.js';
 import { getEffectiveCOs, getEffectiveCoPoMapping } from '../utils/coResolver.js';
 
 const router = express.Router();
@@ -139,52 +142,112 @@ export async function calculateAndSyncStudentPO(studentIdOrDbId, targetThreshold
     // Calculate CO1..CO12 attainments for this student in this course
     const courseCOs = {};
     const coDetailsList = [];
+    const isSessionalCourse = course?.courseType === 'sessional';
 
-    for (let c = 1; c <= 12; c++) {
-      const targetCO = `CO${c}`;
-      let totalCOMax = 0;
-      let totalCOObtained = 0;
+    if (isSessionalCourse) {
+      const labConfig = await LabAssessmentConfig.findOne({ courseOffering: offering._id }).lean();
+      const labMarksDoc = await LabStudentMarks.findOne({ student: studentId, courseOffering: offering._id }).lean();
+      const labEvalCOList = await LabEvaluationCO.find({ courseOffering: offering._id }).lean();
 
-      assessments.forEach(a => {
-        const aId = a._id.toString();
-        const questions = metadataMap[aId];
-        const sMarkDoc = marksMap[aId];
+      if (labConfig && labMarksDoc) {
+        const enabledComponents = (labConfig.components || []).filter(c => c.isEnabled);
+        for (let c = 1; c <= 12; c++) {
+          const targetCO = `CO${c}`;
+          let totalCOMax = 0;
+          let totalCOObtained = 0;
 
-        if (questions && questions.length > 0) {
-          questions.forEach(q => {
-            if (norm(q.co) === targetCO) {
-              totalCOMax += parseFloat(q.maxMarks) || 0;
-              if (sMarkDoc && sMarkDoc.questionMarks) {
-                const qM = sMarkDoc.questionMarks.find(qm => qm.questionNumber === q.questionNumber);
-                if (qM) {
-                  totalCOObtained += parseFloat(qM.mark || 0) || 0;
+          enabledComponents.forEach(comp => {
+            const cs = (labMarksDoc.componentScores || []).find(s => s.componentKey === comp.key);
+            const isMulti = ['cpe', 'labReport'].includes(comp.key);
+            if (isMulti) {
+              const numEvals = comp.numEvaluations || 1;
+              const perEvalWeight = (comp.maxMarks || 0) / numEvals;
+              for (let ev = 1; ev <= numEvals; ev++) {
+                const evCODoc = labEvalCOList.find(e => e.componentKey === comp.key && e.evaluationNumber === ev);
+                if (evCODoc && evCODoc.isActive !== false && norm(evCODoc.co) === targetCO) {
+                  totalCOMax += perEvalWeight;
+                  if (cs && cs.evaluationScores) {
+                    const evScore = cs.evaluationScores.find(s => s.evaluationNumber === ev);
+                    if (evScore) {
+                      const obtained = evScore.scaledScore !== undefined && evScore.scaledScore !== null ? evScore.scaledScore : (evScore.totalScore || 0);
+                      totalCOObtained += Number(obtained) || 0;
+                    }
+                  }
+                }
+              }
+            } else {
+              if (norm(comp.co) === targetCO) {
+                totalCOMax += parseFloat(comp.maxMarks) || 0;
+                if (cs) {
+                  const obtained = cs.scaledScore !== undefined && cs.scaledScore !== null ? cs.scaledScore : (cs.directScore || 0);
+                  totalCOObtained += Number(obtained) || 0;
                 }
               }
             }
           });
-        } else {
-          if (norm(a.co) === targetCO) {
-            totalCOMax += parseFloat(a.maxMarks) || 0;
-            if (sMarkDoc) {
-              totalCOObtained += parseFloat(sMarkDoc.totalMark || 0) || 0;
-            }
+
+          const coAttScore = totalCOMax > 0 ? (totalCOObtained / totalCOMax) * 100 : 0;
+          courseCOs[targetCO] = coAttScore;
+
+          if (totalCOMax > 0) {
+            coDetailsList.push({
+              co: targetCO,
+              description: coDescMap[targetCO] || `${courseCode} ${targetCO}`,
+              obtainedMarks: Math.round(totalCOObtained * 10) / 10,
+              maxMarks: Math.round(totalCOMax * 10) / 10,
+              attainment: Math.round(coAttScore * 10) / 10,
+              isPassed: coAttScore >= targetThreshold,
+            });
           }
         }
-      });
+      }
+    } else {
+      for (let c = 1; c <= 12; c++) {
+        const targetCO = `CO${c}`;
+        let totalCOMax = 0;
+        let totalCOObtained = 0;
 
-      const coAttScore = totalCOMax > 0 ? (totalCOObtained / totalCOMax) * 100 : 0;
-      courseCOs[targetCO] = coAttScore;
+        assessments.forEach(a => {
+          const aId = a._id.toString();
+          const questions = metadataMap[aId];
+          const sMarkDoc = marksMap[aId];
 
-      // Only include COs that were evaluated in this course
-      if (totalCOMax > 0) {
-        coDetailsList.push({
-          co: targetCO,
-          description: coDescMap[targetCO] || `${courseCode} ${targetCO}`,
-          obtainedMarks: Math.round(totalCOObtained * 10) / 10,
-          maxMarks: Math.round(totalCOMax * 10) / 10,
-          attainment: Math.round(coAttScore * 10) / 10,
-          isPassed: coAttScore >= targetThreshold,
+          if (questions && questions.length > 0) {
+            questions.forEach(q => {
+              if (norm(q.co) === targetCO) {
+                totalCOMax += parseFloat(q.maxMarks) || 0;
+                if (sMarkDoc && sMarkDoc.questionMarks) {
+                  const qM = sMarkDoc.questionMarks.find(qm => qm.questionNumber === q.questionNumber);
+                  if (qM) {
+                    totalCOObtained += parseFloat(qM.mark || 0) || 0;
+                  }
+                }
+              }
+            });
+          } else {
+            if (norm(a.co) === targetCO) {
+              totalCOMax += parseFloat(a.maxMarks) || 0;
+              if (sMarkDoc) {
+                totalCOObtained += parseFloat(sMarkDoc.totalMark || 0) || 0;
+              }
+            }
+          }
         });
+
+        const coAttScore = totalCOMax > 0 ? (totalCOObtained / totalCOMax) * 100 : 0;
+        courseCOs[targetCO] = coAttScore;
+
+        // Only include COs that were evaluated in this course
+        if (totalCOMax > 0) {
+          coDetailsList.push({
+            co: targetCO,
+            description: coDescMap[targetCO] || `${courseCode} ${targetCO}`,
+            obtainedMarks: Math.round(totalCOObtained * 10) / 10,
+            maxMarks: Math.round(totalCOMax * 10) / 10,
+            attainment: Math.round(coAttScore * 10) / 10,
+            isPassed: coAttScore >= targetThreshold,
+          });
+        }
       }
     }
 

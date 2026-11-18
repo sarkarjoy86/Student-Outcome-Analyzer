@@ -237,14 +237,44 @@ async function fetchWithDefaults(url, options = {}) {
   }
 
   const defaultOptions = getDefaultOptions();
-  const res = await fetch(url, {
-    ...defaultOptions,
-    ...options,
-    headers: {
-      ...defaultOptions.headers,
-      ...(options.headers || {}),
-    },
-  });
+
+  // ── Per-request timeout (20s default) + limited local-dev retry ──────────
+  // A 20s AbortController prevents any single request from hanging forever.
+  // Local dev retries reduced from 10 → 3, with 800ms (not 1.2s) spacing.
+  const _timeoutMs = options._timeoutMs || 20000;
+  const _timeoutCtrl = new AbortController();
+  const _timeoutId = setTimeout(() => _timeoutCtrl.abort(), _timeoutMs);
+  const _callerSignal = options.signal || null;
+  if (_callerSignal) {
+    _callerSignal.addEventListener('abort', () => _timeoutCtrl.abort(), { once: true });
+  }
+  const _isLocal = typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+  let res;
+  try {
+    for (let _attempt = 0; _attempt <= 3; _attempt++) {
+      try {
+        res = await fetch(url, {
+          ...defaultOptions,
+          ...options,
+          headers: { ...defaultOptions.headers, ...(options.headers || {}) },
+          signal: _timeoutCtrl.signal,
+        });
+        break;
+      } catch (_err) {
+        if (_err.name === 'AbortError') throw _err;
+        const _isConn = _err.message && (_err.message.includes("Failed to fetch") || _err.message.includes("ECONNREFUSED"));
+        if (_isLocal && _isConn && _attempt < 3) {
+          await new Promise(r => setTimeout(r, 800));
+          continue;
+        }
+        throw _err;
+      }
+    }
+  } finally {
+    clearTimeout(_timeoutId);
+  }
+
 
   if (method !== "GET") {
     // Invalidate cache on write operations (POST, PUT, DELETE, PATCH)
@@ -1379,4 +1409,88 @@ export const apiService = {
     const res = await fetchWithDefaults(`${API_BASE}/api/evaluations/${evaluationId}/analytics`);
     return handleResponse(res);
   },
+  // ══════════════════════════════════════════════════════
+  // LAB / SESSIONAL MODULE METHODS
+  // ══════════════════════════════════════════════════════
+
+  /** Get lab assessment config for an offering (creates default if none) */
+  async getLabConfig(offeringId) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/config`);
+    return handleResponse(res);
+  },
+
+  /** Save / update lab assessment config */
+  async saveLabConfig(offeringId, payload) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/config`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return handleResponse(res);
+  },
+
+  /** Get all evaluation CO mappings for an offering */
+  async getLabEvaluationCO(offeringId) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/evaluation-co`);
+    return handleResponse(res);
+  },
+
+  /** Bulk save evaluation CO mappings */
+  async saveLabEvaluationCO(offeringId, mappings) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/evaluation-co`, {
+      method: 'POST',
+      body: JSON.stringify({ mappings }),
+    });
+    return handleResponse(res);
+  },
+
+  /** Get all students' lab marks for an offering */
+  async getLabMarks(offeringId) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/marks`);
+    return handleResponse(res);
+  },
+
+  /** Save marks for one component (CPE, Lab Report, or simple components) */
+  async saveLabMarks(offeringId, componentKey, marksData) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/marks/${componentKey}`, {
+      method: 'POST',
+      body: JSON.stringify({ marksData }),
+    });
+    return handleResponse(res);
+  },
+
+  /** Get full marksheet (config + all marks + evalCOs) */
+  async getLabMarksheet(offeringId) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/marksheet`);
+    return handleResponse(res);
+  },
+
+  /** Recalculate scaled scores for all students after config change */
+
+  /** Get lab question paper for a component (optionally a specific eval session) */
+  async getLabQuestionPaper(offeringId, componentKey, evalNum) {
+    const url = evalNum
+      ? `${API_BASE}/api/lab/${offeringId}/question-paper/${componentKey}?evalNum=${evalNum}`
+      : `${API_BASE}/api/lab/${offeringId}/question-paper/${componentKey}`;
+    const res = await fetchWithDefaults(url);
+    return handleResponse(res);
+  },
+
+  /** Save lab question paper for a component */
+  async saveLabQuestionPaper(offeringId, componentKey, evalNum, payload) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/question-paper/${componentKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, evalNum }),
+    });
+    return handleResponse(res);
+  },
+
+    async recalculateLabMarks(offeringId) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/recalculate`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    return handleResponse(res);
+  },
+
 };

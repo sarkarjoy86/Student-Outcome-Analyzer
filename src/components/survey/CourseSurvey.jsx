@@ -11,13 +11,18 @@ export default function CourseSurvey({
   dbCourseOutcomes = [],
   dbProgramOutcomes = [],
   coMapping = {},
+  initialSurvey = null,  // pre-fetched survey from parent (TeacherDashboard loadAllData)
 }) {
   const [subTab, setSubTab] = useState('management')
-  const [surveyId, setSurveyId] = useState(null)
-  const [loading, setLoading] = useState(true)
+  // If parent already fetched the survey, use it directly (no extra API call needed)
+  const [surveyId, setSurveyId] = useState(() => initialSurvey?._id || null)
+  const [loading, setLoading] = useState(() => !initialSurvey) // skip loading if pre-fetched
 
   useEffect(() => {
-    fetchSurveyId()
+    // Only fetch if parent did NOT provide an initialSurvey
+    if (!initialSurvey) {
+      fetchSurveyId()
+    }
   }, [offering._id])
 
   const fetchSurveyId = async () => {
@@ -30,7 +35,10 @@ export default function CourseSurvey({
         setSurveyId(null)
       }
     } catch (err) {
-      console.error('Failed to pre-check survey existence:', err)
+      if (err.name !== 'AbortError') {
+        console.error('Failed to pre-check survey existence:', err)
+      }
+      setSurveyId(null)
     } finally {
       setLoading(false)
     }

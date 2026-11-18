@@ -13,6 +13,7 @@ import copoRequestRoutes from "./routes/copoRequestRoutes.js";
 import aiRoutes from "./routes/aiRoutes.js";
 import notesRoutes from "./routes/notesRoutes.js";
 import evaluationRoutes from "./routes/evaluationRoutes.js";
+import labRoutes from "./routes/labRoutes.js";
 
 dotenv.config();
 
@@ -60,6 +61,7 @@ app.use("/api", copoRequestRoutes);
 app.use("/api/ai", aiRoutes);
 app.use("/api/notes", notesRoutes);
 app.use("/api", evaluationRoutes); // Student Feedback / QR Evaluation System
+app.use("/api", labRoutes);        // Lab / Sessional Module
 
 
 app.use((_req, res) => {

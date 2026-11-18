@@ -1,4 +1,5 @@
 import Course from '../models/Course.js'
+import AcademicSession from '../models/AcademicSession.js'
 import ArchivedQuestionBank from '../models/ArchivedQuestionBank.js'
 import { isCourseMatch } from '../utils/courseMatcher.js'
 import express from 'express'
@@ -10,6 +11,9 @@ import QuestionMetadata from '../models/QuestionMetadata.js'
 import StudentMarks from '../models/StudentMarks.js'
 import COAttainment from '../models/COAttainment.js'
 import POAttainment from '../models/POAttainment.js'
+import LabAssessmentConfig from '../models/LabAssessmentConfig.js'
+import LabEvaluationCO from '../models/LabEvaluationCO.js'
+import LabStudentMarks from '../models/LabStudentMarks.js'
 import Student from '../models/Student.js'
 import Enrollment from '../models/Enrollment.js'
 import Section from '../models/Section.js'
@@ -64,134 +68,225 @@ export async function recalculateAttainments(offeringId) {
       .map(e => e.student)
     if (students.length === 0) return
 
-    const assessments = await Assessment.find({ courseOffering: offeringId })
-
-    const metadataList = await QuestionMetadata.find({ courseOffering: offeringId })
-    const metadataMap = {}
-    metadataList.forEach(m => {
-      metadataMap[m.assessment.toString()] = m.questions
-    })
-
-    const allMarks = await StudentMarks.find({ courseOffering: offeringId })
-    const marksMap = {}
-    allMarks.forEach(m => {
-      const sId = m.student.toString()
-      const aId = m.assessment.toString()
-      if (!marksMap[sId]) marksMap[sId] = {}
-      marksMap[sId][aId] = {
-        questionMarks: m.questionMarks || [],
-        totalMark: m.totalMark || 0
-      }
-    })
-
+    const isSessional = offering.course?.courseType === 'sessional'
     const coMaxMarks = {}
     for (let i = 1; i <= 12; i++) coMaxMarks[`CO${i}`] = 0
-
-    // Separate standard assessments vs extra CTs
-    const nonExtraAssessments = assessments.filter(a => !(a.type === 'cts' && a.isExtraCT))
-    nonExtraAssessments.forEach(a => {
-      const aId = a._id.toString()
-      const questions = metadataMap[aId]
-      if (questions && questions.length > 0) {
-        questions.forEach(q => {
-          const coKey = (q.co || a.co || '').replace(/\s+/g, '').toUpperCase()
-          if (coKey && coKey !== 'NONE' && coKey !== '') {
-            coMaxMarks[coKey] = (coMaxMarks[coKey] || 0) + (q.maxMarks || 0)
-          }
-        })
-      } else {
-        const coKey = (a.co || '').replace(/\s+/g, '').toUpperCase()
-        if (coKey && coKey !== 'NONE' && coKey !== '') {
-          coMaxMarks[coKey] = (coMaxMarks[coKey] || 0) + (a.maxMarks || 0)
-        }
-      }
-    })
 
     const studentCOs = {}
     students.forEach(student => {
       const sId = student._id.toString()
       studentCOs[sId] = {}
+      for (let i = 1; i <= 12; i++) studentCOs[sId][`CO${i}`] = 0
+    })
 
-      const coObtainedMarks = {}
-      for (let i = 1; i <= 12; i++) coObtainedMarks[`CO${i}`] = 0
+    if (isSessional) {
+      // ── Sessional / Lab Course Attainment Calculation ──
+      const config = await LabAssessmentConfig.findOne({ courseOffering: offeringId }).lean()
+      if (!config) return
 
-      // 1. Calculate non-CT assessments
-      const nonCtAsmts = assessments.filter(a => a.type !== 'cts')
-      nonCtAsmts.forEach(a => {
+      const evalCOList = await LabEvaluationCO.find({ courseOffering: offeringId }).lean()
+      const allLabMarks = await LabStudentMarks.find({ courseOffering: offeringId }).lean()
+
+      const labMarksMap = {}
+      allLabMarks.forEach(m => {
+        labMarksMap[m.student.toString()] = m
+      })
+
+      // 1. Calculate coMaxMarks for enabled lab components
+      const enabledComponents = (config.components || []).filter(c => c.isEnabled)
+      enabledComponents.forEach(comp => {
+        const isMulti = ['cpe', 'labReport'].includes(comp.key)
+        if (isMulti) {
+          const numEvals = comp.numEvaluations || 1
+          const perEvalWeight = (comp.maxMarks || 0) / numEvals
+          for (let ev = 1; ev <= numEvals; ev++) {
+            const evCODoc = evalCOList.find(e => e.componentKey === comp.key && e.evaluationNumber === ev)
+            if (evCODoc && evCODoc.isActive !== false && evCODoc.co) {
+              const normCo = evCODoc.co.replace(/\s+/g, '').toUpperCase()
+              if (normCo.startsWith('CO')) {
+                coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + perEvalWeight
+              }
+            }
+          }
+        } else {
+          if (comp.co) {
+            const normCo = comp.co.replace(/\s+/g, '').toUpperCase()
+            if (normCo.startsWith('CO')) {
+              coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + (comp.maxMarks || 0)
+            }
+          }
+        }
+      })
+
+      // 2. Calculate obtained marks per student per CO
+      students.forEach(student => {
+        const sId = student._id.toString()
+        const sDoc = labMarksMap[sId]
+        const coObtainedMarks = {}
+        for (let i = 1; i <= 12; i++) coObtainedMarks[`CO${i}`] = 0
+
+        if (sDoc && sDoc.componentScores) {
+          sDoc.componentScores.forEach(cs => {
+            const comp = enabledComponents.find(c => c.key === cs.componentKey)
+            if (!comp) return
+
+            const isMulti = ['cpe', 'labReport'].includes(comp.key)
+            if (isMulti) {
+              const numEvals = comp.numEvaluations || 1
+              const perEvalWeight = (comp.maxMarks || 0) / numEvals
+              ;(cs.evaluationScores || []).forEach(evScore => {
+                const evCODoc = evalCOList.find(e => e.componentKey === comp.key && e.evaluationNumber === evScore.evaluationNumber)
+                if (evCODoc && evCODoc.isActive !== false && evCODoc.co) {
+                  const normCo = evCODoc.co.replace(/\s+/g, '').toUpperCase()
+                  if (normCo.startsWith('CO')) {
+                    const obtained = evScore.scaledScore !== undefined && evScore.scaledScore !== null ? evScore.scaledScore : (evScore.totalScore || 0)
+                    coObtainedMarks[normCo] = (coObtainedMarks[normCo] || 0) + (Number(obtained) || 0)
+                  }
+                }
+              })
+            } else {
+              if (comp.co) {
+                const normCo = comp.co.replace(/\s+/g, '').toUpperCase()
+                if (normCo.startsWith('CO')) {
+                  const obtained = cs.scaledScore !== undefined && cs.scaledScore !== null ? cs.scaledScore : (cs.directScore || 0)
+                  coObtainedMarks[normCo] = (coObtainedMarks[normCo] || 0) + (Number(obtained) || 0)
+                }
+              }
+            }
+          })
+        }
+
+        for (let i = 1; i <= 12; i++) {
+          const coKey = `CO${i}`
+          const max = coMaxMarks[coKey]
+          studentCOs[sId][coKey] = max > 0 ? (coObtainedMarks[coKey] / max) * 100 : 0
+        }
+      })
+    } else {
+      // ── Theory Course Attainment Calculation ──
+      const assessments = await Assessment.find({ courseOffering: offeringId })
+
+      const metadataList = await QuestionMetadata.find({ courseOffering: offeringId })
+      const metadataMap = {}
+      metadataList.forEach(m => {
+        metadataMap[m.assessment.toString()] = m.questions
+      })
+
+      const allMarks = await StudentMarks.find({ courseOffering: offeringId })
+      const marksMap = {}
+      allMarks.forEach(m => {
+        const sId = m.student.toString()
+        const aId = m.assessment.toString()
+        if (!marksMap[sId]) marksMap[sId] = {}
+        marksMap[sId][aId] = {
+          questionMarks: m.questionMarks || [],
+          totalMark: m.totalMark || 0
+        }
+      })
+
+      // Separate standard assessments vs extra CTs
+      const nonExtraAssessments = assessments.filter(a => !(a.type === 'cts' && a.isExtraCT))
+      nonExtraAssessments.forEach(a => {
         const aId = a._id.toString()
-        const sMarks = marksMap[sId]?.[aId]
-        if (!sMarks) return
-
         const questions = metadataMap[aId]
         if (questions && questions.length > 0) {
           questions.forEach(q => {
             const coKey = (q.co || a.co || '').replace(/\s+/g, '').toUpperCase()
             if (coKey && coKey !== 'NONE' && coKey !== '') {
-              const qNum = String(q.questionNumber || '')
-              const plainNum = qNum.replace(/^Q/i, '')
-              const qMarkObj = sMarks.questionMarks?.find(qm => {
-                const qmNum = String(qm.questionNumber || '')
-                return qmNum === qNum || qmNum === plainNum || qmNum === `Q${plainNum}`
-              })
-              let obtainedMark = qMarkObj ? (qMarkObj.mark || 0) : 0
-              if (obtainedMark === 0 && questions.length === 1) {
-                obtainedMark = sMarks.totalMark || 0
-              }
-              coObtainedMarks[coKey] += obtainedMark
+              coMaxMarks[coKey] = (coMaxMarks[coKey] || 0) + (q.maxMarks || 0)
             }
           })
         } else {
           const coKey = (a.co || '').replace(/\s+/g, '').toUpperCase()
           if (coKey && coKey !== 'NONE' && coKey !== '') {
-            coObtainedMarks[coKey] += sMarks.totalMark || 0
+            coMaxMarks[coKey] = (coMaxMarks[coKey] || 0) + (a.maxMarks || 0)
           }
         }
       })
 
-      // 2. Calculate CT assessments with Best CT pairing (Standard CT vs Extra CT)
-      const ctAsmts = assessments.filter(a => a.type === 'cts')
-      const stdCTs = ctAsmts.filter(a => !a.isExtraCT)
-      stdCTs.forEach(stdCT => {
-        const stdId = stdCT._id.toString()
-        const extraList = ctAsmts.filter(a => a.isExtraCT && (a.parentCTId?.toString() === stdId || a.parentCTName === stdCT.name))
-        const pairedGroup = [stdCT, ...extraList]
+      students.forEach(student => {
+        const sId = student._id.toString()
+        const coObtainedMarks = {}
+        for (let i = 1; i <= 12; i++) coObtainedMarks[`CO${i}`] = 0
 
-        const stdQuestions = metadataMap[stdId] || []
-        if (stdQuestions.length > 0) {
-          stdQuestions.forEach(q => {
-            const coKey = (q.co || '').replace(/\s+/g, '').toUpperCase()
+        // 1. Calculate non-CT assessments
+        const nonCtAsmts = assessments.filter(a => a.type !== 'cts')
+        nonCtAsmts.forEach(a => {
+          const aId = a._id.toString()
+          const sMarks = marksMap[sId]?.[aId]
+          if (!sMarks) return
+
+          const questions = metadataMap[aId]
+          if (questions && questions.length > 0) {
+            questions.forEach(q => {
+              const coKey = (q.co || a.co || '').replace(/\s+/g, '').toUpperCase()
+              if (coKey && coKey !== 'NONE' && coKey !== '') {
+                const qNum = String(q.questionNumber || '')
+                const plainNum = qNum.replace(/^Q/i, '')
+                const qMarkObj = sMarks.questionMarks?.find(qm => {
+                  const qmNum = String(qm.questionNumber || '')
+                  return qmNum === qNum || qmNum === plainNum || qmNum === `Q${plainNum}`
+                })
+                let obtainedMark = qMarkObj ? (qMarkObj.mark || 0) : 0
+                if (obtainedMark === 0 && questions.length === 1) {
+                  obtainedMark = sMarks.totalMark || 0
+                }
+                coObtainedMarks[coKey] += obtainedMark
+              }
+            })
+          } else {
+            const coKey = (a.co || '').replace(/\s+/g, '').toUpperCase()
             if (coKey && coKey !== 'NONE' && coKey !== '') {
-              const questionMarks = pairedGroup.map(asmt => {
+              coObtainedMarks[coKey] += sMarks.totalMark || 0
+            }
+          }
+        })
+
+        // 2. Calculate CT assessments with Best CT pairing (Standard CT vs Extra CT)
+        const ctAsmts = assessments.filter(a => a.type === 'cts')
+        const stdCTs = ctAsmts.filter(a => !a.isExtraCT)
+        stdCTs.forEach(stdCT => {
+          const stdId = stdCT._id.toString()
+          const extraList = ctAsmts.filter(a => a.isExtraCT && (a.parentCTId?.toString() === stdId || a.parentCTName === stdCT.name))
+          const pairedGroup = [stdCT, ...extraList]
+
+          const stdQuestions = metadataMap[stdId] || []
+          if (stdQuestions.length > 0) {
+            stdQuestions.forEach(q => {
+              const coKey = (q.co || '').replace(/\s+/g, '').toUpperCase()
+              if (coKey && coKey !== 'NONE' && coKey !== '') {
+                const questionMarks = pairedGroup.map(asmt => {
+                  const asmtId = asmt._id.toString()
+                  const sMarks = marksMap[sId]?.[asmtId]
+                  if (!sMarks) return 0
+                  const qObj = sMarks.questionMarks?.find(qm => qm.questionNumber === q.questionNumber)
+                  return qObj ? (qObj.mark || 0) : (sMarks.totalMark || 0)
+                })
+                const bestQMark = Math.max(0, ...questionMarks)
+                coObtainedMarks[coKey] += bestQMark
+              }
+            })
+          } else {
+            const coKey = (stdCT.co || '').replace(/\s+/g, '').toUpperCase()
+            if (coKey && coKey !== 'NONE' && coKey !== '') {
+              const slotMarks = pairedGroup.map(asmt => {
                 const asmtId = asmt._id.toString()
                 const sMarks = marksMap[sId]?.[asmtId]
-                if (!sMarks) return 0
-                const qObj = sMarks.questionMarks?.find(qm => qm.questionNumber === q.questionNumber)
-                return qObj ? (qObj.mark || 0) : (sMarks.totalMark || 0)
+                return sMarks ? (sMarks.totalMark || 0) : 0
               })
-              const bestQMark = Math.max(0, ...questionMarks)
-              coObtainedMarks[coKey] += bestQMark
+              const bestSlotMark = Math.max(0, ...slotMarks)
+              coObtainedMarks[coKey] += bestSlotMark
             }
-          })
-        } else {
-          const coKey = (stdCT.co || '').replace(/\s+/g, '').toUpperCase()
-          if (coKey && coKey !== 'NONE' && coKey !== '') {
-            const slotMarks = pairedGroup.map(asmt => {
-              const asmtId = asmt._id.toString()
-              const sMarks = marksMap[sId]?.[asmtId]
-              return sMarks ? (sMarks.totalMark || 0) : 0
-            })
-            const bestSlotMark = Math.max(0, ...slotMarks)
-            coObtainedMarks[coKey] += bestSlotMark
           }
+        })
+
+        for (let i = 1; i <= 12; i++) {
+          const coKey = `CO${i}`
+          const max = coMaxMarks[coKey]
+          studentCOs[sId][coKey] = max > 0 ? (coObtainedMarks[coKey] / max) * 100 : 0
         }
       })
-
-      for (let i = 1; i <= 12; i++) {
-        const coKey = `CO${i}`
-        const max = coMaxMarks[coKey]
-        studentCOs[sId][coKey] = max > 0 ? (coObtainedMarks[coKey] / max) * 100 : 0
-      }
-    })
+    }
 
     const coAttainmentResults = {}
     for (let i = 1; i <= 12; i++) {
@@ -379,7 +474,11 @@ router.get('/teacher/course-offerings', requireAuth, async (req, res) => {
       }
     }))
 
-    res.status(200).json({ offerings: offeringsWithCounts })
+    // Also fetch the globally active academic session so the dashboard always shows the correct active session
+    // regardless of whether this teacher has any offerings in it
+    const activeSemester = await AcademicSession.findOne({ status: 'active' }).lean()
+
+    res.status(200).json({ offerings: offeringsWithCounts, activeSemester: activeSemester || null })
   } catch (error) {
     res.status(500).json({ message: 'Error fetching course offerings', error: error.message })
   }

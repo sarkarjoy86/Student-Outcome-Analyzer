@@ -41,11 +41,38 @@ import {
   X,
   ChevronUp,
   ChevronDown,
-  Target
+  Target,
+  FlaskConical,
+  FileText,
+  ClipboardCheck,
+  PenLine,
+  LayoutList
 } from 'lucide-react'
 import ErrorBoundary from '../ErrorBoundary'
 export const preloadQuestionPaperEditor = () => {
   import('../marks/QuestionPaperEditor').catch(() => {})
+  import('../lab/LabQuestionPaperEditor').catch(() => {})
+}
+
+// Eagerly preload ALL lazy tab chunks in the background after a short idle delay.
+// This eliminates "Loading..." on first tab click for every tab.
+export const preloadAllTabChunks = () => {
+  const idleOrTimeout = typeof requestIdleCallback !== 'undefined'
+    ? (cb) => requestIdleCallback(cb, { timeout: 3000 })
+    : (cb) => setTimeout(cb, 1500)
+  idleOrTimeout(() => {
+    import('../reports/ComprehensiveReports').catch(() => {})
+    import('../survey/CourseSurvey').catch(() => {})
+    import('../reports/PORecommendationMatrix').catch(() => {})
+    import('../lab/LabAssessmentSetup').catch(() => {})
+    import('../lab/LabCPEEntry').catch(() => {})
+    import('../lab/LabReportEntry').catch(() => {})
+    import('../lab/LabOtherMarksEntry').catch(() => {})
+    import('../lab/LabMarksheet').catch(() => {})
+    import('../lab/LabStudentTable').catch(() => {})
+    import('../marks/QuestionPaperEditor').catch(() => {})
+    import('../lab/LabQuestionPaperEditor').catch(() => {})
+  })
 }
 const QuestionPaperEditor = lazy(async () => {
   try {
@@ -56,9 +83,24 @@ const QuestionPaperEditor = lazy(async () => {
     return await import('../marks/QuestionPaperEditor')
   }
 })
+const LabQuestionPaperEditor = lazy(async () => {
+  try {
+    return await import('../lab/LabQuestionPaperEditor')
+  } catch (err) {
+    console.warn('Initial LabQuestionPaperEditor chunk load failed, retrying in 800ms...', err)
+    await new Promise(r => setTimeout(r, 800))
+    return await import('../lab/LabQuestionPaperEditor')
+  }
+})
 const ComprehensiveReports = lazy(() => import('../reports/ComprehensiveReports'))
 const CourseSurvey = lazy(() => import('../survey/CourseSurvey'))
 const PORecommendationMatrix = lazy(() => import('../reports/PORecommendationMatrix'))
+const LabAssessmentSetup = lazy(() => import('../lab/LabAssessmentSetup'))
+const LabCPEEntry = lazy(() => import('../lab/LabCPEEntry'))
+const LabReportEntry = lazy(() => import('../lab/LabReportEntry'))
+const LabOtherMarksEntry = lazy(() => import('../lab/LabOtherMarksEntry'))
+const LabMarksheet = lazy(() => import('../lab/LabMarksheet'))
+const LabStudentTable = lazy(() => import('../lab/LabStudentTable'))
 import { calculateAllAttainments } from '../../utils/comprehensiveCalculations'
 import ReferenceNotesModal from './ReferenceNotesModal'
 import { getNotesStatus, getNormalizedCourseKey, getCachedNotesStatus } from '../../services/notesApi'
@@ -112,11 +154,54 @@ const PO_TEXT_COLORS = {
 
 export const isDirectMarksAssessment = (a) => {
   if (!a) return false
+  if (a._labContext) return false // Lab assessments manage their own QP eligibility
   const type = (a.type || '').toLowerCase().trim()
   const name = (a.name || '').toLowerCase().trim()
   const directTypes = ['attendance', 'performance', 'participation']
   return directTypes.includes(type) ||
     directTypes.some(t => type.includes(t) || name.includes(t))
+}
+
+export const parseLabPaperId = (paperId) => {
+  if (!paperId) return null
+  const LAB_META = {
+    cpe:        { fullLabel: 'Continuous Performance Evaluation' },
+    labReport:  { fullLabel: 'Lab Report' },
+    labFinal:   { fullLabel: 'Lab Final Exam' },
+    midQuiz:    { fullLabel: 'Mid Term / Quiz' },
+    viva:       { fullLabel: 'Viva-Voce' },
+    attendance: { fullLabel: 'Attendance' },
+    assignment: { fullLabel: 'Assignment' },
+    project:    { fullLabel: 'Project' },
+  }
+  for (const k of ['labReport', 'labFinal', 'midQuiz', 'cpe', 'viva', 'assignment', 'project', 'attendance']) {
+    if (paperId.startsWith(k + '_')) {
+      const rest = paperId.slice(k.length + 1)
+      const evalMatch = rest.match(/^eval(\d+)_(.*)$/)
+      const evalNum = evalMatch ? parseInt(evalMatch[1], 10) : null
+      const meta = LAB_META[k] || { fullLabel: k }
+      let displayName = meta.fullLabel
+      if (evalNum) {
+        const padStr = String(evalNum).padStart(2, '0')
+        if (k === 'labReport') displayName = `Lab Report ${padStr}`
+        else if (k === 'cpe') displayName = `Evaluation ${padStr}`
+        else displayName = `${meta.fullLabel} ${padStr}`
+      }
+      return {
+        _id: paperId,
+        name: displayName,
+        type: k === 'viva' ? 'viva' : k === 'labFinal' ? 'labFinal' : k === 'midQuiz' ? 'midQuiz' : 'labReport',
+        totalMarks: 0,
+        maxMarks: 0,
+        _labContext: {
+          componentKey: k,
+          evalNum: evalNum,
+          isVivaBank: k === 'viva',
+        }
+      }
+    }
+  }
+  return null
 }
 
 const getQBankGroupName = (paper) => {
@@ -187,9 +272,16 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
   const { setIsEditingActive } = useAuth()
   const [offering, setOffering] = useState(propOffering)
 
+  // Preload all lazy tab chunks in the background right after mount
+  useEffect(() => {
+    preloadAllTabChunks()
+  }, [])
+
   useEffect(() => {
     setOffering(propOffering)
   }, [propOffering])
+
+  const isSessional = offering?.course?.courseType === 'sessional'
 
   const [activeTab, setActiveTab] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -1147,9 +1239,15 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
         // Auto-resume question paper editor if URL specifies paper parameter
         const params = new URLSearchParams(window.location.search)
         const targetPaperId = params.get('paper')
-        if (targetPaperId && flatAssessments.length > 0) {
-          const match = flatAssessments.find(a => a._id === targetPaperId)
-          if (match && !isDirectMarksAssessment(match)) setActiveAssessmentForPaper(match)
+        if (targetPaperId) {
+          if (flatAssessments.length > 0) {
+            const match = flatAssessments.find(a => a._id === targetPaperId)
+            if (match && !isDirectMarksAssessment(match)) setActiveAssessmentForPaper(match)
+          }
+          if (isSessional) {
+            const labFake = parseLabPaperId(targetPaperId)
+            if (labFake) setActiveAssessmentForPaper(labFake)
+          }
         }
       }
 
@@ -1548,14 +1646,16 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
     wakeUpMLService({ silent: true });
     setActiveAssessmentForPaper(assessment);
     if (pushHistory && offering?._id && assessment?._id) {
+      const isSess = offering?.course?.courseType === 'sessional';
+      const targetTab = isSess ? 'labSetup' : 'assessments';
       const url = new URL(window.location.href);
       url.searchParams.set('offering', offering._id);
-      url.searchParams.set('tab', 'assessments');
+      url.searchParams.set('tab', targetTab);
       url.searchParams.set('paper', assessment._id);
       window.history.pushState({
         view: 'paper',
         offeringId: offering._id,
-        tab: 'assessments',
+        tab: targetTab,
         paperId: assessment._id
       }, '', url.toString());
     }
@@ -1565,11 +1665,13 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
     setActiveAssessmentForPaper(null);
     const url = new URL(window.location.href);
     url.searchParams.delete('paper');
+    const isSess = offering?.course?.courseType === 'sessional';
+    const fallbackTab = isSess ? 'labSetup' : 'assessments';
     if (offering?._id) {
       window.history.pushState({
         view: 'offering',
         offeringId: offering._id,
-        tab: 'assessments',
+        tab: activeTab || fallbackTab,
         paperId: null
       }, '', url.toString());
     }
@@ -1595,6 +1697,11 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
           if (!isDirect) {
             setActiveAssessmentForPaper(match);
           }
+        } else if (isSessional) {
+          const labFake = parseLabPaperId(paperId);
+          if (labFake) {
+            setActiveAssessmentForPaper(labFake);
+          }
         }
       } else {
         // Navigated back from question paper editor to dashboard
@@ -1610,7 +1717,7 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [assessments, activeAssessmentForPaper, activeTab]);
+  }, [assessments, activeAssessmentForPaper, activeTab, isSessional]);
 
   const handleSpreadsheetMarkChange = (studentId, key, val, maxVal, questionsList = []) => {
     // If teacher inputs 'a' or 'A', treat as Absent
@@ -2148,14 +2255,23 @@ function EditorLoadingFallback() {
 
   // If question paper editor is open, render it instead of the dashboard
   if (activeAssessmentForPaper) {
+    const isLab = !!activeAssessmentForPaper._labContext;
     return (
       <ErrorBoundary>
         <Suspense fallback={<EditorLoadingFallback />}>
-          <QuestionPaperEditor
-            assessment={activeAssessmentForPaper}
-            offering={offering}
-            onBack={handleCloseQuestionPaper}
-          />
+          {isLab ? (
+            <LabQuestionPaperEditor
+              assessment={activeAssessmentForPaper}
+              offering={offering}
+              onBack={handleCloseQuestionPaper}
+            />
+          ) : (
+            <QuestionPaperEditor
+              assessment={activeAssessmentForPaper}
+              offering={offering}
+              onBack={handleCloseQuestionPaper}
+            />
+          )}
         </Suspense>
       </ErrorBoundary>
     )
@@ -2200,9 +2316,10 @@ function EditorLoadingFallback() {
         </div>
       </div>
 
-      {/* Tabs Menu */}
-      <div className="no-print bg-white rounded-xl shadow-md border border-gray-150 p-2 flex flex-wrap gap-1">
-        {[
+      {/* Tabs Menu -- Theory vs Sessional */}
+      {(() => {
+        const isSessional = offering && offering.course && offering.course.courseType === 'sessional';
+        const theoryTabs = [
           { id: 'overview', label: 'Course Overview', icon: BookOpen },
           { id: 'coMapping', label: 'CO-PO Mapping', icon: Network },
           { id: 'students', label: 'Student Table', icon: Users },
@@ -2212,28 +2329,59 @@ function EditorLoadingFallback() {
           { id: 'attainment', label: 'Attainment', icon: Award },
           { id: 'reports', label: 'Reports', icon: BarChart3 },
           { id: 'evaluation', label: 'Course Survey', icon: MessageSquare },
-          { id: 'poRecommendation', label: 'PO Recommendation', icon: Award },
-        ].map(tab => {
-          const Icon = tab.icon
-          const isActive = activeTab === tab.id
-          const isPoRec = tab.id === 'poRecommendation'
-          return (
-            <button
-              key={tab.id}
-              onClick={() => handleSelectTab(tab.id)}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-lg font-bold text-sm transition-all cursor-pointer ${
-                isPoRec ? 'sm:ml-auto ' : ''
-              }${isActive
-                ? 'bg-gradient-to-r from-emerald-700 via-emerald-800 to-teal-950 text-white shadow-md border border-emerald-950/20'
-                : 'text-gray-600 hover:bg-emerald-50 hover:text-emerald-800'
-                }`}
-            >
-              <Icon size={16} />
-              {tab.label}
-            </button>
-          )
-        })}
-      </div>
+        ];
+        const sessionalTabs = [
+          { id: 'overview', label: 'Course Overview', icon: BookOpen },
+          { id: 'coMapping', label: 'CO-PO Mapping', icon: Network },
+          { id: 'students', label: 'Student Table', icon: Users },
+          { id: 'labSetup', label: 'Lab Assessments', icon: FlaskConical },
+          { id: 'labCPE', label: 'CPE Marks', icon: PenLine },
+          { id: 'labReport', label: 'Lab Report', icon: FileText },
+          { id: 'labOtherMarks', label: 'Component Marks', icon: LayoutList },
+          { id: 'labMarksheet', label: 'Marksheet', icon: ClipboardCheck },
+          { id: 'attainment', label: 'Attainment', icon: Award },
+          { id: 'reports', label: 'Reports', icon: BarChart3 },
+          { id: 'evaluation', label: 'Course Survey', icon: MessageSquare },
+        ];
+        const tabs = isSessional ? sessionalTabs : theoryTabs;
+        return (
+          <div className="no-print bg-white rounded-xl shadow-md border border-gray-150 p-2 flex flex-wrap gap-1">
+            {isSessional ? (
+              <div className="w-full flex items-center gap-2 px-2 pb-1.5 border-b border-emerald-100 mb-1">
+                <FlaskConical size={14} className="text-emerald-700" />
+                <span className="text-xs font-bold text-emerald-800 uppercase tracking-wide">Sessional / Lab Course</span>
+              </div>
+            ) : (
+              <div className="w-full flex items-center gap-2 px-2 pb-1.5 border-b border-emerald-100 mb-1">
+                <BookOpen size={14} className="text-emerald-700" />
+                <span className="text-xs font-bold text-emerald-800 uppercase tracking-wide">Theory Course</span>
+              </div>
+            )}
+            {tabs.map(tab => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => handleSelectTab(tab.id)}
+                  className={[
+                    'flex items-center rounded-lg font-bold transition-all cursor-pointer',
+                    isSessional
+                      ? 'gap-1.5 px-2.5 sm:px-3 py-2 text-xs sm:text-[13px] xl:text-sm xl:px-3.5'
+                      : 'gap-2 px-4 py-2.5 text-sm',
+                    isActive
+                      ? 'bg-gradient-to-r from-emerald-700 via-emerald-800 to-teal-950 text-white shadow-md border border-emerald-950/20'
+                      : 'text-gray-600 hover:bg-emerald-50 hover:text-emerald-800'
+                  ].filter(Boolean).join(' ')}
+                >
+                  <Icon size={16} />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {loading ? (
         <div className="bg-white rounded-2xl shadow-md border p-12 flex flex-col items-center justify-center gap-4">
@@ -2750,6 +2898,20 @@ function EditorLoadingFallback() {
 
           {/* TAB 2: STUDENTS */}
           {activeTab === 'students' && (
+            isSessional ? (
+              <Suspense fallback={
+                <div className="bg-white rounded-2xl shadow-sm border border-emerald-100 p-12 flex flex-col items-center justify-center gap-3">
+                  <Loader2 size={36} className="animate-spin text-emerald-700" />
+                  <p className="text-gray-500 font-semibold text-xs">Loading Lab Student Table...</p>
+                </div>
+              }>
+                <LabStudentTable
+                  offering={offering}
+                  students={students}
+                  dbCourseOutcomes={dbCourseOutcomes}
+                />
+              </Suspense>
+            ) : (
             <div className="space-y-6">
               {(() => {
                 // Grade helper
@@ -3246,6 +3408,7 @@ function EditorLoadingFallback() {
                 )
               })()}
             </div>
+            )
           )}
 
           {/* TAB 3: ASSESSMENTS */}
@@ -5439,7 +5602,64 @@ function EditorLoadingFallback() {
                 dbCourseOutcomes={dbCourseOutcomes}
                 dbProgramOutcomes={dbProgramOutcomes}
                 coMapping={coMapping}
+                initialSurvey={survey}
               />
+            </Suspense>
+          )}
+
+          {/* LAB TABS -- only for sessional courses */}
+          {activeTab === 'labSetup' && (
+            <Suspense fallback={
+              <div className="bg-white rounded-2xl shadow-md border p-12 flex flex-col items-center justify-center gap-4">
+                <Loader2 className="animate-spin text-blue-600" size={36} />
+                <p className="text-gray-500 font-semibold">Loading Lab Assessments...</p>
+              </div>
+            }>
+              <LabAssessmentSetup offering={offering} students={students} dbCourseOutcomes={dbCourseOutcomes} onOpenQuestionPaper={handleOpenQuestionPaper} />
+            </Suspense>
+          )}
+
+          {activeTab === 'labCPE' && (
+            <Suspense fallback={
+              <div className="bg-white rounded-2xl shadow-md border p-12 flex flex-col items-center justify-center gap-4">
+                <Loader2 className="animate-spin text-indigo-600" size={36} />
+                <p className="text-gray-500 font-semibold">Loading CPE Marks...</p>
+              </div>
+            }>
+              <LabCPEEntry offering={offering} students={students} />
+            </Suspense>
+          )}
+
+          {activeTab === 'labReport' && (
+            <Suspense fallback={
+              <div className="bg-white rounded-2xl shadow-md border p-12 flex flex-col items-center justify-center gap-4">
+                <Loader2 className="animate-spin text-teal-600" size={36} />
+                <p className="text-gray-500 font-semibold">Loading Lab Report...</p>
+              </div>
+            }>
+              <LabReportEntry offering={offering} students={students} />
+            </Suspense>
+          )}
+
+          {activeTab === 'labOtherMarks' && (
+            <Suspense fallback={
+              <div className="bg-white rounded-2xl shadow-md border p-12 flex flex-col items-center justify-center gap-4">
+                <Loader2 className="animate-spin text-emerald-700" size={36} />
+                <p className="text-gray-500 font-semibold">Loading Component Marks...</p>
+              </div>
+            }>
+              <LabOtherMarksEntry offering={offering} students={students} />
+            </Suspense>
+          )}
+
+          {activeTab === 'labMarksheet' && (
+            <Suspense fallback={
+              <div className="bg-white rounded-2xl shadow-md border p-12 flex flex-col items-center justify-center gap-4">
+                <Loader2 className="animate-spin text-purple-600" size={36} />
+                <p className="text-gray-500 font-semibold">Loading Marksheet...</p>
+              </div>
+            }>
+              <LabMarksheet offering={offering} students={students} />
             </Suspense>
           )}
 

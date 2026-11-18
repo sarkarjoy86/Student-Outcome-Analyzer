@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Cpu,
   Bot,
+  Target,
   Plus,
   Trash2,
   CheckCircle2,
@@ -811,12 +812,40 @@ Return ONLY a valid JSON object (no markdown backticks, no code fence wrapper) m
     }
   }
 
+  // On mount: load from localStorage cache only — do NOT auto-call AI
   useEffect(() => {
-    fetchGeminiSWOT(false)
-  }, [courseInfo.courseCode, courseInfo.courseTitle, sectionText])
+    try {
+      const cached = localStorage.getItem(cacheKey)
+      if (cached) {
+        const parsed = JSON.parse(cached)
+        if (parsed?.strengths && parsed?.weaknesses && parsed?.conclusion) {
+          if (!parsed.introduction) {
+            parsed.introduction = defaultIntroduction
+          }
+          setSwotData(parsed)
+          setAiSource(parsed.aiSource || 'cached')
+          return
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to parse cached SWOT data:', e)
+    }
+    // No cache found — show fallback data (no AI call)
+    setSwotData(null) // will render fallbackCalculatedData via currentSWOT
+    setAiSource('fallback')
+  }, [cacheKey, activeCOs.length, activePOs.length])
 
   const handleResetToAuto = () => {
     fetchGeminiSWOT(true)
+  }
+
+  const handleResetToDefault = () => {
+    setSwotData(fallbackCalculatedData)
+    setAiSource('fallback')
+    setIsEditing(false)
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify(fallbackCalculatedData))
+    } catch (e) {}
   }
 
   const handleSaveEdits = () => {
@@ -1200,7 +1229,7 @@ Return ONLY a valid JSON object (no markdown backticks, no code fence wrapper) m
         <div className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="p-2.5 bg-emerald-50 rounded-xl text-emerald-800 border border-emerald-200 shrink-0">
-              <Bot size={24} />
+              <Target size={24} />
             </div>
             <div>
               <div className="flex items-center gap-2.5 flex-wrap">
@@ -1223,16 +1252,40 @@ Return ONLY a valid JSON object (no markdown backticks, no code fence wrapper) m
                 </span>
               </div>
               <p className="text-xs text-gray-500 font-medium mt-1">
-                Course-Oriented SWOT Report &bull; <span className="font-bold text-gray-800">{courseCode}</span> ({courseTitle}) &bull; Section: <span className="font-bold text-gray-800">{sectionText}</span>
+                Washington Accord Outcome Analysis &bull; Benchmark: Pass Mark &ge; {targetPassMarks}%, KPI &ge; {kpiCO}% &bull; <span className="font-bold text-gray-800">{courseCode}</span> ({courseTitle})
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+          {saveSuccess && (
+            <div className="flex items-center gap-1.5 text-xs text-emerald-700 font-bold bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200 shadow-2xs shrink-0 animate-fadeIn self-start md:self-center">
+              <CheckCircle2 size={15} />
+              <span>Changes Saved!</span>
+            </div>
+          )}
+        </div>
+
+        {/* Action Buttons Toolbar */}
+        <div className="bg-gray-50/90 px-4 sm:px-5 py-3 border-t border-gray-150 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-bold text-gray-600">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+            <span className="uppercase tracking-wider text-[11px] text-gray-500 font-extrabold">Assessment Actions &amp; Tools</span>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              onClick={handleResetToDefault}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-gray-100 text-gray-700 rounded-xl text-xs font-bold border border-gray-250 shadow-2xs transition active:scale-95 cursor-pointer"
+              title="Recalculate and reset report using current marks & attainment data"
+            >
+              <RefreshCw size={13} />
+              <span>Reset to Default</span>
+            </button>
+
             {isEditing ? (
               <button
                 onClick={handleSaveEdits}
-                className="flex items-center gap-1.5 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold shadow-sm transition-all"
+                className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-2xs transition active:scale-95 cursor-pointer"
               >
                 <Check size={14} />
                 <span>Save Changes</span>
@@ -1240,9 +1293,9 @@ Return ONLY a valid JSON object (no markdown backticks, no code fence wrapper) m
             ) : (
               <button
                 onClick={() => setIsEditing(true)}
-                className="flex items-center gap-1.5 px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold border border-gray-300 transition-all"
+                className="flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-gray-100 text-gray-700 rounded-xl text-xs font-bold border border-gray-250 shadow-2xs transition active:scale-95 cursor-pointer"
               >
-                <Edit3 size={14} />
+                <Edit3 size={13} />
                 <span>Edit Report</span>
               </button>
             )}
@@ -1250,28 +1303,23 @@ Return ONLY a valid JSON object (no markdown backticks, no code fence wrapper) m
             <button
               onClick={handleResetToAuto}
               disabled={generatingAI}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold border border-gray-300 transition-all disabled:opacity-50"
-              title="Regenerate SWOT report using Gemini AI"
+              className="flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white rounded-xl text-xs font-bold shadow-2xs transition active:scale-95 disabled:opacity-50 cursor-pointer"
+              title="Re-generate and polish technical strengths, weaknesses, opportunities, and threats using Gemini AI"
             >
-              <RotateCcw size={14} className={generatingAI ? 'animate-spin' : ''} />
-              <span>Regenerate</span>
+              <Sparkles size={13} className={generatingAI ? 'animate-spin' : ''} />
+              <span>{generatingAI ? 'Analyzing Outcomes...' : 'Re-generate with AI'}</span>
             </button>
 
             <button
               onClick={handleExportWord}
-              className="flex items-center gap-1.5 px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold shadow-sm transition-all"
+              className="flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-emerald-700 to-teal-800 hover:from-emerald-800 hover:to-teal-900 text-white rounded-xl text-xs font-bold shadow-2xs transition active:scale-95 cursor-pointer"
+              title="Download Word Document (.doc) formatted matching official BAIUST template"
             >
-              <Download size={14} />
-              <span>Export Word (.doc)</span>
+              <Download size={13} />
+              <span>Download Word (.doc)</span>
             </button>
           </div>
         </div>
-
-        {saveSuccess && (
-          <div className="px-5 py-2 bg-emerald-50 border-t border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
-            <Check size={14} /> Changes saved successfully!
-          </div>
-        )}
       </div>
 
       {/* Main Document Preview Card */}

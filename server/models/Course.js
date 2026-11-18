@@ -42,6 +42,15 @@ const courseSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.Mixed,
       default: {},
     },
+    // ─── COURSE TYPE (Theory vs Sessional/Lab) ────────────────────────────────
+    // 'theory'    = regular lecture course (default — existing courses unaffected)
+    // 'sessional' = lab/sessional course (always 100 marks, credit: 1 or 1.5)
+    courseType: {
+      type: String,
+      enum: ['theory', 'sessional'],
+      default: 'theory',
+    },
+    // ─────────────────────────────────────────────────────────────────────────
     createdAt: {
       type: Date,
       default: Date.now,

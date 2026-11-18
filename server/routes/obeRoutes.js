@@ -880,6 +880,7 @@ router.post("/courses", requireAuth, async (req, res) => {
       numCOs = 4,
       level = "1",
       term = "I",
+      courseType = "theory",
     } = req.body;
     if (!courseCode || !courseName || !department) {
       return res.status(400).json({
@@ -903,6 +904,7 @@ router.post("/courses", requireAuth, async (req, res) => {
       numCOs: parseInt(numCOs),
       level: String(level || "1").trim(),
       term: String(term || "I").trim(),
+      courseType: ['theory', 'sessional'].includes(courseType) ? courseType : 'theory',
     });
 
     res.status(201).json({ message: "Course created successfully.", course });
@@ -916,7 +918,7 @@ router.post("/courses", requireAuth, async (req, res) => {
 // Update course
 router.put("/courses/:id", requireAuth, async (req, res) => {
   try {
-    const { courseCode, courseName, creditHours, department, numCOs, level, term } =
+    const { courseCode, courseName, creditHours, department, numCOs, level, term, courseType } =
       req.body;
     const updatedCourse = await Course.findByIdAndUpdate(
       req.params.id,
@@ -928,6 +930,7 @@ router.put("/courses/:id", requireAuth, async (req, res) => {
         numCOs: parseInt(numCOs) || 4,
         ...(level !== undefined && { level: String(level).trim() }),
         ...(term !== undefined && { term: String(term).trim() }),
+        ...(courseType !== undefined && { courseType: ['theory', 'sessional'].includes(courseType) ? courseType : 'theory' }),
       },
       { returnDocument: 'after' },
     );

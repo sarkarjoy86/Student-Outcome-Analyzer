@@ -131,6 +131,7 @@ export default function AdminDashboard() {
     numCOs: "4",
     level: "1",
     term: "I",
+    courseType: "theory",
   });
   const [editingCourseId, setEditingCourseId] = useState(null);
   const [courseFilterLevel, setCourseFilterLevel] = useState("ALL");
@@ -852,6 +853,7 @@ export default function AdminDashboard() {
         numCOs: parseInt(courseForm.numCOs) || 4,
         level: courseForm.level || "1",
         term: courseForm.term || "I",
+        courseType: courseForm.courseType || "theory",
       });
       setCourseForm({
         codePrefix: "CSE",
@@ -863,6 +865,7 @@ export default function AdminDashboard() {
         numCOs: "4",
         level: "1",
         term: "I",
+        courseType: "theory",
       });
       fetchCourses();
       alert("Course created successfully.");
@@ -891,6 +894,7 @@ export default function AdminDashboard() {
         numCOs: updatedNumCOs,
         level: courseForm.level || "1",
         term: courseForm.term || "I",
+        courseType: courseForm.courseType || "theory",
       });
       if (selectedCourse?._id === editingCourseId) {
         setSelectedCourse((prev) =>
@@ -904,6 +908,7 @@ export default function AdminDashboard() {
                 numCOs: updatedNumCOs,
                 level: courseForm.level || "1",
                 term: courseForm.term || "I",
+                courseType: courseForm.courseType || "theory",
               }
             : prev,
         );
@@ -919,6 +924,7 @@ export default function AdminDashboard() {
         numCOs: "4",
         level: "1",
         term: "I",
+        courseType: "theory",
       });
       fetchCourses();
       alert("Course updated successfully.");
@@ -949,6 +955,7 @@ export default function AdminDashboard() {
       numCOs: String(course.numCOs || 4),
       level: String(course.level || "1"),
       term: String(course.term || "I"),
+      courseType: course.courseType || "theory",
     });
   };
 
@@ -2301,6 +2308,37 @@ export default function AdminDashboard() {
                       placeholder="e.g. Object Oriented Programming Language"
                     />
                   </div>
+                  {/* Course Type: Theory vs Sessional */}
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-1">
+                      Course Type
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCourseForm({ ...courseForm, courseType: "theory", creditHours: courseForm.courseType === "sessional" ? "3" : courseForm.creditHours })}
+                        className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold border-2 transition-all ${
+                          (courseForm.courseType || "theory") === "theory"
+                            ? "bg-emerald-600 text-white border-emerald-600 shadow-md"
+                            : "bg-white text-gray-600 border-gray-300 hover:border-emerald-400"
+                        }`}
+                      >
+                        <span>📖</span> Theory
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCourseForm({ ...courseForm, courseType: "sessional", creditHours: "1" })}
+                        className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold border-2 transition-all ${
+                          courseForm.courseType === "sessional"
+                            ? "bg-blue-600 text-white border-blue-600 shadow-md"
+                            : "bg-white text-gray-600 border-gray-300 hover:border-blue-400"
+                        }`}
+                      >
+                        <span>🔬</span> Sessional
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-1">
@@ -2316,10 +2354,19 @@ export default function AdminDashboard() {
                         }
                         className="w-full border border-gray-300 px-3.5 py-2.5 rounded-xl focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 outline-none text-xs font-extrabold bg-white shadow-2xs"
                       >
-                        <option value="1">1.0 Credit</option>
-                        <option value="1.5">1.5 Credits</option>
-                        <option value="2">2.0 Credits</option>
-                        <option value="3">3.0 Credits</option>
+                        {courseForm.courseType === "sessional" ? (
+                          <>
+                            <option value="1">1.0 Credit</option>
+                            <option value="1.5">1.5 Credits</option>
+                          </>
+                        ) : (
+                          <>
+                            <option value="1">1.0 Credit</option>
+                            <option value="1.5">1.5 Credits</option>
+                            <option value="2">2.0 Credits</option>
+                            <option value="3">3.0 Credits</option>
+                          </>
+                        )}
                       </select>
                     </div>
                     <div>
@@ -2380,8 +2427,7 @@ export default function AdminDashboard() {
                     <div>
                       <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-1">
                         Level
-                      </label>
-                      <select
+                      </label>                      <select
                         value={courseForm.level || "1"}
                         onChange={(e) =>
                           setCourseForm({
@@ -2532,8 +2578,17 @@ export default function AdminDashboard() {
                           >
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                               <div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2 flex-wrap">
                                   <span className="font-black text-gray-900 text-sm">{course.courseCode}</span>
+                                  {course.courseType === 'sessional' ? (
+                                    <span className="bg-blue-100 text-blue-800 text[10px] font-bold px-2 py-0.5 rounded">
+                                      🔬 Sessional
+                                    </span>
+                                  ) : (
+                                    <span className="bg-emerald-50 text-emerald-700 text[10px] font-bold px-2 py-0.5 rounded">
+                                      📖 Theory
+                                    </span>
+                                  )}
                                   <span className="bg-gray-100 text-gray-600 text-[10px] font-bold px-2 py-0.5 rounded">
                                     {course.department || 'CSE'}
                                   </span>

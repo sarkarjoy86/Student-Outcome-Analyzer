@@ -1,9 +1,12 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, lazy, Suspense } from 'react'
 import { apiService } from '../../services/apiService'
-import { BookOpen, Users, ChevronRight, AlertCircle, RefreshCw, GraduationCap, Filter, Loader2, ArrowLeft, Layers } from 'lucide-react'
+import { BookOpen, Users, ChevronRight, AlertCircle, RefreshCw, GraduationCap, Filter, Loader2, ArrowLeft, Layers, FlaskConical, Award, X } from 'lucide-react'
+
+const PORecommendationMatrix = lazy(() => import('../reports/PORecommendationMatrix'))
  
 export default function Dashboard({ onSelectOffering }) {
   const [offerings, setOfferings] = useState([])
+  const [activeSemester, setActiveSemester] = useState(null) // The globally active academic session from backend
   const [loading, setLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState('')
@@ -11,6 +14,9 @@ export default function Dashboard({ onSelectOffering }) {
   const [selectedTerm, setSelectedTerm] = useState('ALL') // 'ALL' | 'Spring' | 'Fall' | 'Summer'
   const [selectedYear, setSelectedYear] = useState('ALL') // 'ALL' | '2026' | '2025' | ...
   const [selectedCourseGroup, setSelectedCourseGroup] = useState(null)
+  const [selectedCategory, setSelectedCategory] = useState(null) // null = Landing Page with 2 Category Cards | 'theory' | 'sessional'
+  const [selectedPoRecOffering, setSelectedPoRecOffering] = useState(null)
+  const [showBatchSelectModal, setShowBatchSelectModal] = useState(false)
  
   useEffect(() => {
     fetchInitialData()
@@ -22,6 +28,7 @@ export default function Dashboard({ onSelectOffering }) {
     try {
       const data = await apiService.getTeacherCourseOfferings()
       setOfferings(data.offerings || [])
+      if (data.activeSemester) setActiveSemester(data.activeSemester)
     } catch (err) {
       setError(err.message || 'Failed to load assigned course offerings.')
     } finally {
@@ -35,6 +42,7 @@ export default function Dashboard({ onSelectOffering }) {
     try {
       const data = await apiService.getTeacherCourseOfferings()
       setOfferings(data.offerings || [])
+      if (data.activeSemester) setActiveSemester(data.activeSemester)
     } catch (err) {
       setError(err.message || 'Failed to load assigned course offerings.')
     } finally {
@@ -46,12 +54,15 @@ export default function Dashboard({ onSelectOffering }) {
     }
   }
 
-  // Extract currently active semester info
+  // Derive active term/year: prefer the globally active session from backend,
+  // fall back to any offering whose semester.status === 'active'
   const activeOfferings = offerings.filter((o) => o.semester?.status === 'active');
-  const activeTerm = activeOfferings[0]?.semester?.semesterName
-    ? activeOfferings[0].semester.semesterName.charAt(0).toUpperCase() + activeOfferings[0].semester.semesterName.slice(1).toLowerCase()
-    : 'Spring';
-  const activeYear = activeOfferings[0]?.academicYear || activeOfferings[0]?.semester?.academicYear || 2026;
+  const activeTerm = activeSemester?.semesterName
+    ? activeSemester.semesterName.charAt(0).toUpperCase() + activeSemester.semesterName.slice(1).toLowerCase()
+    : activeOfferings[0]?.semester?.semesterName
+      ? activeOfferings[0].semester.semesterName.charAt(0).toUpperCase() + activeOfferings[0].semester.semesterName.slice(1).toLowerCase()
+      : 'Fall';
+  const activeYear = activeSemester?.academicYear || activeOfferings[0]?.academicYear || activeOfferings[0]?.semester?.academicYear || 2026;
   const isCurrent = semesterFilter === 'current';
 
   // Dynamically extract available years and terms for Completed and All scopes
@@ -145,6 +156,7 @@ export default function Dashboard({ onSelectOffering }) {
             batchName: batchName,
             batch: offering.batch,
             course: offering.course,
+            courseType: offering.course?.courseType || 'theory',
             sections: [],
             totalStudents: 0
           });
@@ -165,6 +177,71 @@ export default function Dashboard({ onSelectOffering }) {
 
     return result;
   }, [groupedOfferings]);
+
+  // Unique batches in the currently selected course group
+  const uniqueBatchesInGroup = useMemo(() => {
+    if (!selectedCourseGroup || !selectedCourseGroup.sections) return [];
+    const batchMap = new Map();
+    selectedCourseGroup.sections.forEach((sec) => {
+      const bName = sec.batch?.name || selectedCourseGroup.batchName || 'N/A';
+      if (!batchMap.has(bName)) {
+        batchMap.set(bName, {
+          batchName: bName,
+          batch: sec.batch || selectedCourseGroup.batch,
+          offering: sec,
+          sectionsCount: 1,
+          studentCount: sec.studentCount || 0,
+        });
+      } else {
+        const bObj = batchMap.get(bName);
+        bObj.sectionsCount += 1;
+        bObj.studentCount += (sec.studentCount || 0);
+      }
+    });
+    return Array.from(batchMap.values());
+  }, [selectedCourseGroup]);
+
+  const handleOpenPoRec = () => {
+    if (uniqueBatchesInGroup.length <= 1) {
+      const targetOffering = uniqueBatchesInGroup[0]?.offering || selectedCourseGroup.sections[0];
+      setSelectedPoRecOffering(targetOffering);
+      const url = new URL(window.location.href);
+      url.searchParams.set("view", "po-recommendation");
+      window.history.pushState(
+        { view: "po_recommendation", groupKey: selectedCourseGroup.groupKey },
+        "",
+        url.toString()
+      );
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      setShowBatchSelectModal(true);
+    }
+  };
+
+  const handleSelectBatchForPoRec = (batchObj) => {
+    setSelectedPoRecOffering(batchObj.offering);
+    setShowBatchSelectModal(false);
+    const url = new URL(window.location.href);
+    url.searchParams.set("view", "po-recommendation");
+    window.history.pushState(
+      { view: "po_recommendation", groupKey: selectedCourseGroup.groupKey, batchName: batchObj.batchName },
+      "",
+      url.toString()
+    );
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleBackFromPoRec = () => {
+    setSelectedPoRecOffering(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("view");
+    window.history.pushState(
+      { view: "course_group", groupKey: selectedCourseGroup?.groupKey },
+      "",
+      url.toString()
+    );
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const handleSelectCourseGroup = (courseGroup) => {
     setSelectedCourseGroup(courseGroup);
@@ -190,6 +267,8 @@ export default function Dashboard({ onSelectOffering }) {
   };
 
   const handleBackToAllCourses = () => {
+    setSelectedPoRecOffering(null);
+    setShowBatchSelectModal(false);
     setSelectedCourseGroup(null);
     const url = new URL(window.location.href);
     url.searchParams.delete("course");
@@ -197,6 +276,7 @@ export default function Dashboard({ onSelectOffering }) {
     url.searchParams.delete("offering");
     url.searchParams.delete("tab");
     url.searchParams.delete("paper");
+    url.searchParams.delete("view");
     window.history.pushState({ view: "dashboard" }, "", url.toString());
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -208,8 +288,30 @@ export default function Dashboard({ onSelectOffering }) {
       const params = new URLSearchParams(window.location.search);
       const courseCode = params.get("course");
       const batchName = params.get("batch");
+      const viewParam = params.get("view");
+
+      if (state?.view === "po_recommendation" || viewParam === "po-recommendation") {
+        let foundGroup = null;
+        Object.values(groupedCoursesBySession).forEach((courseList) => {
+          const match = courseList.find((c) => {
+            if (state?.groupKey && c.groupKey === state.groupKey) return true;
+            if (courseCode && c.courseCode.toLowerCase() === courseCode.toLowerCase()) {
+              if (!batchName || c.batchName === batchName) return true;
+            }
+            return false;
+          });
+          if (match) foundGroup = match;
+        });
+        if (foundGroup) {
+          setSelectedCourseGroup(foundGroup);
+          const target = foundGroup.sections[0];
+          if (target) setSelectedPoRecOffering(target);
+          return;
+        }
+      }
 
       if (state?.view === "course_group" || (courseCode && (!state || state.view !== "dashboard"))) {
+        setSelectedPoRecOffering(null);
         let found = null;
         Object.values(groupedCoursesBySession).forEach((courseList) => {
           const match = courseList.find((c) => {
@@ -228,6 +330,7 @@ export default function Dashboard({ onSelectOffering }) {
       }
 
       // Navigated back to dashboard / all courses
+      setSelectedPoRecOffering(null);
       setSelectedCourseGroup(null);
     };
 
@@ -242,7 +345,8 @@ export default function Dashboard({ onSelectOffering }) {
     const batchName = params.get("batch");
     const state = window.history.state;
 
-    if (courseCode || state?.view === "course_group") {
+    const viewParam = params.get("view");
+    if (courseCode || state?.view === "course_group" || state?.view === "po_recommendation" || viewParam === "po-recommendation") {
       let found = null;
       Object.values(groupedCoursesBySession).forEach((courseList) => {
         const match = courseList.find((c) => {
@@ -256,19 +360,62 @@ export default function Dashboard({ onSelectOffering }) {
       });
       if (found) {
         setSelectedCourseGroup(found);
+        if (state?.view === "po_recommendation" || viewParam === "po-recommendation") {
+          setSelectedPoRecOffering(found.sections[0]);
+        }
       }
     } else if (!courseCode && (!state || state.view === "dashboard") && selectedCourseGroup) {
       setSelectedCourseGroup(null);
+      setSelectedPoRecOffering(null);
     }
   }, [groupedCoursesBySession]);
 
   const uniqueFilteredCoursesCount = useMemo(() => {
-    return Object.values(groupedCoursesBySession).reduce((sum, list) => sum + list.length, 0);
-  }, [groupedCoursesBySession]);
+    return Object.values(groupedCoursesBySession).reduce((sum, list) => {
+      const filtered = selectedCategory ? list.filter(cg => (cg.courseType || 'theory') === selectedCategory) : list;
+      return sum + filtered.length;
+    }, 0);
+  }, [groupedCoursesBySession, selectedCategory]);
 
   const totalUniqueCoursesCount = useMemo(() => {
-    const set = new Set(offerings.map((o) => `${o.course?.courseCode || o.course?._id}_${o.batch?.name || ''}`));
+    const list = selectedCategory ? offerings.filter(o => (o.course?.courseType || 'theory') === selectedCategory) : offerings;
+    const set = new Set(list.map((o) => `${o.course?.courseCode || o.course?._id}_${o.batch?.name || ''}`));
     return set.size;
+  }, [offerings, selectedCategory]);
+
+  // Compute aggregated stats for Root Landing Page Category Cards (based on active session offerings)
+  const categoryStats = useMemo(() => {
+    // Always filter to active semester offerings only — if teacher has none in active session, show zeros
+    const activeList = offerings.filter(o => o.semester?.status === 'active');
+
+    const calc = (type) => {
+      const filtered = activeList.filter(o => (o.course?.courseType || 'theory') === type);
+      const courseKeys = new Set(filtered.map(o => `${o.course?.courseCode || o.course?._id}_${o.batch?.name || ''}`));
+      const batches = Array.from(new Set(filtered.map(o => o.batch?.name).filter(Boolean))).sort();
+      const levelTerms = Array.from(new Set(filtered.map(o => {
+        const l = o.course?.level;
+        const t = o.course?.term;
+        return (l && t) ? `L-${l}, T-${t}` : null;
+      }).filter(Boolean))).sort();
+      
+      const totalSections = filtered.length;
+      const totalStudents = filtered.reduce((sum, o) => {
+        return sum + (o.studentCount ?? (Array.isArray(o.students) ? o.students.length : 0));
+      }, 0);
+
+      return {
+        courseCount: courseKeys.size,
+        batches: batches.length > 0 ? batches.join(', ') : 'N/A',
+        levelTerms: levelTerms.length > 0 ? levelTerms.join(', ') : 'N/A',
+        totalSections,
+        totalStudents
+      };
+    };
+
+    return {
+      theory: calc('theory'),
+      sessional: calc('sessional')
+    };
   }, [offerings]);
  
   const sessionOrder = Object.keys(groupedCoursesBySession).sort((a, b) => {
@@ -297,8 +444,44 @@ export default function Dashboard({ onSelectOffering }) {
           </div>
         )}
  
-        {/* Conditional View: 1. Drill-down Section Selection View (My Courses Header HIDDEN) OR 2. Main Courses Landing View */}
-        {selectedCourseGroup ? (
+        {/* Conditional View: 1. PO Recommendation Separate View OR 2. Drill-down Section Selection View OR 3. Main Courses Landing View */}
+        {selectedPoRecOffering ? (
+          <div className="space-y-6 animate-fadeIn">
+            {/* Top Navigation Bar */}
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={handleBackFromPoRec}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-emerald-50 text-gray-700 hover:text-emerald-800 rounded-xl border border-gray-200 hover:border-emerald-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
+              >
+                <ArrowLeft size={15} className="group-hover:-translate-x-1 transition-transform text-emerald-700" />
+                <span>Back to Course Sections</span>
+              </button>
+
+              <div className="flex items-center gap-2 text-xs font-semibold text-gray-500 bg-white px-3.5 py-1.5 rounded-xl border border-gray-200 shadow-2xs flex-wrap">
+                <span>Course: <strong className="text-gray-800">{selectedCourseGroup?.courseCode}</strong></span>
+                <span className="text-gray-300">•</span>
+                <span>Batch: <strong className="text-emerald-800">{selectedPoRecOffering.batch?.name || selectedCourseGroup?.batchName}</strong></span>
+                <span className="text-gray-300">•</span>
+                <span>Session: <strong className="text-gray-800">{selectedCourseGroup?.sessionName}</strong></span>
+              </div>
+            </div>
+
+            {/* PO Recommendation Matrix Component */}
+            <Suspense fallback={
+              <div className="bg-white rounded-2xl shadow-md border border-emerald-100 p-12 flex flex-col items-center justify-center gap-4">
+                <Loader2 className="animate-spin text-emerald-700" size={36} />
+                <p className="text-gray-500 font-semibold">Loading PO Recommendation Matrix...</p>
+              </div>
+            }>
+              <PORecommendationMatrix
+                key={selectedPoRecOffering._id || 'po-rec-dashboard'}
+                offering={selectedPoRecOffering}
+                initialStudentList={[]}
+              />
+            </Suspense>
+          </div>
+        ) : selectedCourseGroup ? (
           /* Smooth Professional Drill-Down Section Selection View */
           <div className="space-y-6 animate-fadeIn">
             {/* Top Navigation & Session Info */}
@@ -335,6 +518,19 @@ export default function Dashboard({ onSelectOffering }) {
                   <p className="text-gray-500 text-xs md:text-sm font-medium">
                     Choose a section below to enter the classroom and manage assessments, marks entry, and CO-PO attainment.
                   </p>
+                </div>
+
+                {/* PO Recommendation Button (Green Theme Color) */}
+                <div className="shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleOpenPoRec}
+                    className="flex items-center gap-2 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold rounded-xl shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer border border-emerald-800 group"
+                    title={`View PO Recommendation for Batch ${selectedCourseGroup.batchName || ''}`}
+                  >
+                    <Award size={16} className="group-hover:scale-110 transition-transform text-emerald-200" />
+                    <span>PO Recommendation</span>
+                  </button>
                 </div>
               </div>
 
@@ -409,24 +605,178 @@ export default function Dashboard({ onSelectOffering }) {
               </div>
             </div>
           </div>
-        ) : (
-          /* Main Landing View: "My Courses" Header Card + Grouped Course Cards List */
+        ) : selectedCategory === null ? (
+          /* ROOT LANDING VIEW: "My Courses" Header + 2 Category Cards (Theory & Sessional) */
           <div className="space-y-8 animate-fadeIn">
-            {/* Header */}
-            <div className="bg-gradient-to-br from-white via-white to-green-50/20 backdrop-blur-lg p-6 md:p-7 rounded-2xl shadow-xl border border-green-200/50 space-y-5">
-              {/* Top Row: Title, Subtitle, and Compact Refresh Button */}
+            {/* Header Card (Clean - No sub-tabs, no filter bar) */}
+            <div className="bg-gradient-to-br from-white via-white to-green-50/20 backdrop-blur-lg p-6 md:p-7 rounded-2xl shadow-xl border border-green-200/50 space-y-4">
               <div className="flex flex-row justify-between items-start gap-4">
                 <div className="space-y-1 flex-1 min-w-0">
                   <h1 className="text-2xl md:text-3xl font-extrabold bg-gradient-to-r from-green-800 via-green-600 to-blue-700 bg-clip-text text-transparent">
                     My Courses
                   </h1>
                   <p className="text-gray-600 text-sm md:text-base font-medium">
-                    Select one of your assigned courses to manage student assessments, marks entry, and CO-PO attainment.
+                    Select a course category to manage assessments, marks entry, and CO-PO attainment.
                   </p>
                 </div>
 
-                {/* Compact Refresh Button (Upper Row) */}
-                <div className="shrink-0 pt-0.5">
+                <div className="shrink-0 flex items-center gap-2 pt-0.5">
+                  <button
+                    onClick={handleRefresh}
+                    disabled={isRefreshing || loading}
+                    title="Refresh Courses"
+                    className="p-2 md:p-2.5 bg-white hover:bg-green-50 text-gray-600 hover:text-green-800 rounded-xl border border-gray-200 hover:border-green-300 shadow-xs hover:shadow-sm transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center cursor-pointer group"
+                    aria-label="Refresh"
+                  >
+                    <RefreshCw size={16} className={`text-green-600 group-hover:rotate-180 transition-transform duration-500 ${isRefreshing ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Active Session Heading & 2 Category Cards */}
+            <div className="space-y-6">
+              <h2 className="text-2xl font-extrabold text-gray-800 flex items-center gap-3 border-b pb-3 border-gray-200">
+                <BookOpen size={24} className="text-green-700 font-semibold" />
+                {activeTerm} ({activeYear})
+                <span className="text-xs bg-green-100 text-green-800 px-3 py-1 rounded-full font-bold">
+                  Active Session
+                </span>
+              </h2>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {/* Theory Courses Card */}
+                <div
+                  onClick={() => setSelectedCategory('theory')}
+                  className="bg-white hover:bg-gradient-to-br hover:from-white hover:to-green-50/20 p-6 md:p-7 rounded-2xl shadow-md hover:shadow-xl border border-gray-200/60 hover:border-green-300 transition-all duration-300 cursor-pointer group flex flex-col justify-between"
+                >
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="bg-green-100 text-green-800 text-xs px-2.5 py-1 rounded-full font-extrabold uppercase">
+                        {activeTerm}
+                      </span>
+                      <span className="bg-blue-100 text-blue-800 text-xs px-2.5 py-1 rounded-full font-extrabold uppercase tracking-wide">
+                        {categoryStats.theory.courseCount} {categoryStats.theory.courseCount === 1 ? 'Course' : 'Courses'}
+                      </span>
+                    </div>
+
+                    <div>
+                      <h3 className="text-xl font-bold text-gray-800 group-hover:text-green-800 transition-colors flex items-center gap-2">
+                        <BookOpen size={20} className="text-green-700 shrink-0" />
+                        Theory Courses
+                      </h3>
+                      <p className="text-gray-600 text-sm font-semibold truncate mt-0.5">
+                        Assigned lecture &amp; theory-based curriculum
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-2 text-xs text-gray-500 font-semibold border-t border-gray-50">
+                      <div>Batch: <span className="font-bold text-gray-700">{categoryStats.theory.batches}</span></div>
+                      <div>Level &amp; Term: <span className="font-bold text-purple-800">{categoryStats.theory.levelTerms}</span></div>
+                      <div>Sections: <span className="font-bold text-gray-700">{categoryStats.theory.totalSections} {categoryStats.theory.totalSections === 1 ? 'Section' : 'Sections'}</span></div>
+                      <div className="flex items-center gap-1">
+                        <GraduationCap size={12} className="text-green-600" />
+                        Students: <span className="font-bold text-gray-700">{categoryStats.theory.totalStudents}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-6 pt-4 border-t border-gray-100 flex items-center justify-end text-sm font-bold text-green-700">
+                    <span className="flex items-center gap-1 group-hover:translate-x-1 transition-transform">
+                      <span>Open Theory Courses</span>
+                      <ChevronRight size={16} />
+                    </span>
+                  </div>
+                </div>
+
+                {/* Sessional (Lab) Courses Card */}
+                <div
+                  onClick={() => setSelectedCategory('sessional')}
+                  className="bg-white hover:bg-gradient-to-br hover:from-white hover:to-blue-50/20 p-6 md:p-7 rounded-2xl shadow-md hover:shadow-xl border border-gray-200/60 hover:border-blue-300 transition-all duration-300 cursor-pointer group flex flex-col justify-between"
+                >
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="bg-green-100 text-green-800 text-xs px-2.5 py-1 rounded-full font-extrabold uppercase">
+                        {activeTerm}
+                      </span>
+                      <span className="bg-blue-100 text-blue-800 text-xs px-2.5 py-1 rounded-full font-extrabold uppercase tracking-wide">
+                        {categoryStats.sessional.courseCount} {categoryStats.sessional.courseCount === 1 ? 'Course' : 'Courses'}
+                      </span>
+                    </div>
+
+                    <div>
+                      <h3 className="text-xl font-bold text-gray-800 group-hover:text-blue-800 transition-colors flex items-center gap-2">
+                        <FlaskConical size={20} className="text-blue-700 shrink-0" />
+                        Sessional (Lab) Courses
+                      </h3>
+                      <p className="text-gray-600 text-sm font-semibold truncate mt-0.5">
+                        Laboratory experiments &amp; practical sessions
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-2 text-xs text-gray-500 font-semibold border-t border-gray-50">
+                      <div>Batch: <span className="font-bold text-gray-700">{categoryStats.sessional.batches}</span></div>
+                      <div>Level &amp; Term: <span className="font-bold text-purple-800">{categoryStats.sessional.levelTerms}</span></div>
+                      <div>Sections: <span className="font-bold text-gray-700">{categoryStats.sessional.totalSections} {categoryStats.sessional.totalSections === 1 ? 'Section' : 'Sections'}</span></div>
+                      <div className="flex items-center gap-1">
+                        <GraduationCap size={12} className="text-blue-600" />
+                        Students: <span className="font-bold text-gray-700">{categoryStats.sessional.totalStudents}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-6 pt-4 border-t border-gray-100 flex items-center justify-end text-sm font-bold text-blue-700">
+                    <span className="flex items-center gap-1 group-hover:translate-x-1 transition-transform">
+                      <span>Open Sessional Courses</span>
+                      <ChevronRight size={16} />
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* CATEGORY COURSES VIEW: Shows courses for selected category with Back button & Filters */
+          <div className="space-y-6 animate-fadeIn">
+            {/* Top Navigation */}
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCategory(null)
+                  setSelectedCourseGroup(null)
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-green-50 text-gray-700 hover:text-green-800 rounded-xl border border-gray-200 hover:border-green-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
+              >
+                <ArrowLeft size={15} className="group-hover:-translate-x-1 transition-transform text-green-700" />
+                <span>Back to Course Categories</span>
+              </button>
+
+              <span className="text-xs font-semibold text-gray-500 bg-white px-3 py-1.5 rounded-lg border border-gray-200 shadow-2xs">
+                Session: <strong className="text-gray-700">{activeTerm} ({activeYear})</strong>
+              </span>
+            </div>
+
+            {/* Header Card with Filter Bar */}
+            <div className="bg-gradient-to-br from-white via-white to-green-50/20 backdrop-blur-lg p-6 md:p-7 rounded-2xl shadow-xl border border-green-200/50 space-y-5">
+              <div className="flex flex-row justify-between items-start gap-4">
+                <div className="space-y-1 flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className={`text-xs px-2.5 py-0.5 rounded-full font-extrabold uppercase ${
+                      selectedCategory === 'theory' ? 'bg-green-100 text-green-800' : 'bg-blue-100 text-blue-800'
+                    }`}>
+                      {selectedCategory === 'theory' ? 'Theory Courses' : 'Sessional Courses'}
+                    </span>
+                  </div>
+                  <h1 className="text-2xl md:text-3xl font-extrabold bg-gradient-to-r from-green-800 via-green-600 to-blue-700 bg-clip-text text-transparent pt-1">
+                    {selectedCategory === 'theory' ? 'Theory Courses' : 'Sessional (Lab) Courses'}
+                  </h1>
+                  <p className="text-gray-600 text-sm md:text-base font-medium">
+                    Select one of your assigned {selectedCategory === 'theory' ? 'theory' : 'sessional'} courses to manage assessments, marks entry, and CO-PO attainment.
+                  </p>
+                </div>
+
+                <div className="shrink-0 flex items-center gap-2 pt-0.5">
                   <button
                     onClick={handleRefresh}
                     disabled={isRefreshing || loading}
@@ -439,7 +789,7 @@ export default function Dashboard({ onSelectOffering }) {
                 </div>
               </div>
 
-              {/* Bottom Row: All 3 Filters in a Single Compact Line */}
+              {/* Filter Row: Semesters, Term, Year */}
               <div className="pt-3 border-t border-green-100/80 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
                   {/* Semester Scope Filter */}
@@ -464,7 +814,7 @@ export default function Dashboard({ onSelectOffering }) {
                     </select>
                   </div>
 
-                  {/* Term Filter (Locked to active semester in Current Semesters, interactive otherwise) */}
+                  {/* Term Filter */}
                   <div
                     className={`flex items-center gap-1.5 bg-green-50/80 px-3 py-1.5 rounded-xl border border-green-200 text-green-900 text-xs font-bold shadow-xs transition-all ${
                       isCurrent ? 'cursor-default select-none' : 'focus-within:ring-2 focus-within:ring-green-400/40'
@@ -492,7 +842,7 @@ export default function Dashboard({ onSelectOffering }) {
                     </select>
                   </div>
 
-                  {/* Year Filter (Locked to active semester in Current Semesters, interactive otherwise) */}
+                  {/* Year Filter */}
                   <div
                     className={`flex items-center gap-1.5 bg-green-50/80 px-3 py-1.5 rounded-xl border border-green-200 text-green-900 text-xs font-bold shadow-xs transition-all ${
                       isCurrent ? 'cursor-default select-none' : 'focus-within:ring-2 focus-within:ring-green-400/40'
@@ -520,7 +870,7 @@ export default function Dashboard({ onSelectOffering }) {
                     </select>
                   </div>
 
-                  {/* Reset filter shortcut if active in Completed or All Semesters */}
+                  {/* Reset filter shortcut */}
                   {!isCurrent && (selectedTerm !== 'ALL' || selectedYear !== 'ALL') && (
                     <button
                       type="button"
@@ -543,7 +893,7 @@ export default function Dashboard({ onSelectOffering }) {
               </div>
             </div>
 
-            {/* Minimal Professional Refresh Loading Badge */}
+            {/* Refresh Loading Badge */}
             {isRefreshing && (
               <div className="flex items-center justify-center animate-fadeIn py-1">
                 <div className="inline-flex items-center gap-2.5 bg-white/90 backdrop-blur-md px-4 py-2 rounded-full border border-green-200 shadow-sm text-green-900 text-xs font-bold transition-all">
@@ -557,7 +907,7 @@ export default function Dashboard({ onSelectOffering }) {
               </div>
             )}
 
-            {/* Main Landing View: Grouped Course Cards List */}
+            {/* Grouped Course Cards List */}
             <div className="space-y-12">
               {offerings.length === 0 ? (
                 <div className="bg-white p-12 rounded-2xl border-2 border-dashed border-gray-300 text-center space-y-4 max-w-2xl mx-auto">
@@ -569,30 +919,90 @@ export default function Dashboard({ onSelectOffering }) {
                     Please contact the Administrator to assign your courses.
                   </p>
                 </div>
-              ) : filteredOfferings.length === 0 ? (
-                <div className="bg-white p-12 rounded-2xl border border-gray-200 text-center space-y-4 max-w-2xl mx-auto shadow-md">
-                  <Users size={48} className="mx-auto text-gray-400" />
-                  <p className="text-gray-600 font-bold text-lg">
-                    No courses match the selected filter.
-                  </p>
-                  <p className="text-sm text-gray-400 font-medium">
-                    Try switching Term / Year or choosing <strong className="text-green-700">"Current Semesters"</strong>.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSemesterFilter('current')
-                      setSelectedTerm('ALL')
-                      setSelectedYear('ALL')
-                    }}
-                    className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer"
-                  >
-                    Reset Filters
-                  </button>
+              ) : uniqueFilteredCoursesCount === 0 ? (
+                <div className="bg-white p-10 md:p-12 rounded-2xl border border-emerald-100 text-center space-y-4 max-w-2xl mx-auto shadow-md animate-fadeIn">
+                  <div className="w-16 h-16 mx-auto rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-200/60 shadow-xs">
+                    {selectedCategory === 'sessional' ? (
+                      <FlaskConical size={32} className="text-emerald-700" />
+                    ) : (
+                      <BookOpen size={32} className="text-emerald-700" />
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h3 className="text-xl font-extrabold text-gray-800 tracking-tight">
+                      {isCurrent
+                        ? `No ${selectedCategory === 'theory' ? 'Theory' : 'Sessional (Lab)'} Courses Assigned for ${activeTerm} (${activeYear})`
+                        : 'No Courses Match the Selected Filter'}
+                    </h3>
+                    <p className="text-sm text-gray-500 font-medium max-w-lg mx-auto leading-relaxed">
+                      {isCurrent ? (
+                        totalUniqueCoursesCount > 0 ? (
+                          <>
+                            You do not have any {selectedCategory === 'theory' ? 'theory' : 'sessional (lab)'} courses assigned for the active session. You can switch to <strong className="text-emerald-800 font-bold">&quot;Completed Semesters&quot;</strong> to view your past course offerings and records.
+                          </>
+                        ) : (
+                          <>
+                            There are no {selectedCategory === 'theory' ? 'theory' : 'sessional (lab)'} courses assigned to your account for the active session ({activeTerm} {activeYear}). Please contact the department coordinator or administrator if you require course allocation.
+                          </>
+                        )
+                      ) : (
+                        <>
+                          No {selectedCategory === 'theory' ? 'theory' : 'sessional (lab)'} courses found matching your selected term or year criteria. Try resetting your filters to display all assigned courses.
+                        </>
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="pt-2 flex items-center justify-center gap-3 flex-wrap">
+                    {isCurrent && totalUniqueCoursesCount > 0 ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSemesterFilter('completed')
+                            setSelectedTerm('ALL')
+                            setSelectedYear('ALL')
+                          }}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white text-xs font-extrabold rounded-xl transition-all shadow-md hover:shadow-lg cursor-pointer border border-emerald-800 group"
+                        >
+                          <Filter size={14} className="text-emerald-200 group-hover:scale-110 transition-transform" />
+                          <span>View Completed Semesters</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSemesterFilter('all')
+                            setSelectedTerm('ALL')
+                            setSelectedYear('ALL')
+                          }}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 active:scale-95 text-emerald-800 border border-emerald-300 text-xs font-bold rounded-xl transition-all shadow-2xs cursor-pointer group"
+                        >
+                          <RefreshCw size={13} className="text-emerald-700 group-hover:rotate-180 transition-transform duration-500" />
+                          <span>Reset Filters (Show All)</span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSemesterFilter('all')
+                          setSelectedTerm('ALL')
+                          setSelectedYear('ALL')
+                        }}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white text-xs font-extrabold rounded-xl transition-all shadow-md hover:shadow-lg cursor-pointer border border-emerald-800 group"
+                      >
+                        <RefreshCw size={14} className="text-emerald-200 group-hover:rotate-180 transition-transform duration-500" />
+                        <span>Reset Filters</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 sessionOrder.map((sessionName) => {
-                  const coursesInSession = groupedCoursesBySession[sessionName] || [];
+                  const allCoursesInSession = groupedCoursesBySession[sessionName] || [];
+                  const coursesInSession = allCoursesInSession.filter(cg => (cg.courseType || 'theory') === selectedCategory);
                   if (coursesInSession.length === 0) return null;
 
                   return (
@@ -617,9 +1027,16 @@ export default function Dashboard({ onSelectOffering }) {
                                 <span className="bg-green-100 text-green-800 text-xs px-2.5 py-1 rounded-full font-extrabold uppercase">
                                   {courseGroup.semesterName}
                                 </span>
-                                <span className="bg-blue-100 text-blue-800 text-xs px-2.5 py-1 rounded-full font-extrabold uppercase tracking-wide">
-                                  {courseGroup.sections.length} {courseGroup.sections.length === 1 ? 'Section' : 'Sections'}
-                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  {courseGroup.courseType === 'sessional' && (
+                                    <span className="bg-blue-100 text-blue-700 text-[10px] px-2 py-0.5 rounded-full font-bold">
+                                      🔬 Lab
+                                    </span>
+                                  )}
+                                  <span className="bg-blue-100 text-blue-800 text-xs px-2.5 py-1 rounded-full font-extrabold uppercase tracking-wide">
+                                    {courseGroup.sections.length} {courseGroup.sections.length === 1 ? 'Section' : 'Sections'}
+                                  </span>
+                                </div>
                               </div>
                               <div>
                                 <h3 className="text-xl font-bold text-gray-800 group-hover:text-green-800 transition-colors">
@@ -632,7 +1049,7 @@ export default function Dashboard({ onSelectOffering }) {
 
                               <div className="grid grid-cols-2 gap-2 pt-2 text-xs text-gray-500 font-semibold border-t border-gray-50">
                                 <div>Batch: <span className="font-bold text-gray-700">{courseGroup.batchName}</span></div>
-                                <div>Level & Term: <span className="font-bold text-purple-800">L-{courseGroup.level}, T-{courseGroup.term}</span></div>
+                                <div>Level &amp; Term: <span className="font-bold text-purple-800">L-{courseGroup.level}, T-{courseGroup.term}</span></div>
                                 <div>Credits: <span className="font-bold text-gray-700">{courseGroup.creditHours} Credits</span></div>
                                 <div className="flex items-center gap-1">
                                   <GraduationCap size={12} className="text-green-600" />
@@ -658,6 +1075,63 @@ export default function Dashboard({ onSelectOffering }) {
           </div>
         )}
       </div>
+
+      {/* Batch Selector Modal (in case a course has multiple batches) */}
+      {showBatchSelectModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-emerald-100 text-emerald-800 rounded-xl">
+                  <Award size={20} />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-gray-800">Select Batch for PO Recommendation</h3>
+                  <p className="text-xs text-gray-500">Choose which batch you would like to view</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBatchSelectModal(false)}
+                className="text-gray-400 hover:text-gray-600 p-1 rounded-lg cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {uniqueBatchesInGroup.map((b) => (
+                <button
+                  key={b.batchName}
+                  type="button"
+                  onClick={() => handleSelectBatchForPoRec(b)}
+                  className="w-full flex items-center justify-between p-3.5 rounded-xl border border-gray-200 hover:border-emerald-500 hover:bg-emerald-50/50 transition-all text-left cursor-pointer group"
+                >
+                  <div>
+                    <div className="font-bold text-sm text-gray-800 group-hover:text-emerald-900">
+                      Batch: {b.batchName}
+                    </div>
+                    <div className="text-xs text-gray-500">
+                      {b.sectionsCount} {b.sectionsCount === 1 ? 'Section' : 'Sections'} • {b.studentCount} Students
+                    </div>
+                  </div>
+                  <ChevronRight size={16} className="text-gray-400 group-hover:text-emerald-700 group-hover:translate-x-1 transition-all" />
+                </button>
+              ))}
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setShowBatchSelectModal(false)}
+                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
