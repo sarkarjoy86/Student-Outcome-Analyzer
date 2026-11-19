@@ -56,6 +56,7 @@ export async function recalculateAttainments(offeringId) {
     const targetPassMarks = offering.targetPassMarks || 40
     const kpiCO = offering.kpiCO || 50
     const kpiPO = offering.kpiPO || 50
+    const isSessional = offering.course?.courseType === 'sessional'
 
     const enrollments = await Enrollment.find({ courseOffering: offeringId }).populate({ path: 'student', populate: [{ path: 'batchId' }, { path: 'sectionId' }] })
     const sectionDoc = offering && offering.batch
@@ -63,12 +64,19 @@ export async function recalculateAttainments(offeringId) {
       : null
     const sectionId = sectionDoc ? sectionDoc._id : null
 
-    const students = enrollments
+    let students = enrollments
       .filter(e => isStudentInSection(e, sectionId))
       .map(e => e.student)
+      .filter(Boolean)
+    if (students.length === 0 && enrollments.length > 0) {
+      students = enrollments.map(e => e.student).filter(Boolean)
+    }
+    if (students.length === 0 && isSessional) {
+      const markStudents = await LabStudentMarks.find({ courseOffering: offeringId }).populate('student')
+      students = markStudents.map(m => m.student).filter(Boolean)
+    }
     if (students.length === 0) return
 
-    const isSessional = offering.course?.courseType === 'sessional'
     const coMaxMarks = {}
     for (let i = 1; i <= 12; i++) coMaxMarks[`CO${i}`] = 0
 
@@ -89,22 +97,36 @@ export async function recalculateAttainments(offeringId) {
 
       const labMarksMap = {}
       allLabMarks.forEach(m => {
-        labMarksMap[m.student.toString()] = m
+        if (m.student) {
+          labMarksMap[m.student.toString()] = m
+          if (m.student._id) labMarksMap[m.student._id.toString()] = m
+          if (m.student.studentId) labMarksMap[m.student.studentId.toString()] = m
+        }
       })
 
       // 1. Calculate coMaxMarks for enabled lab components
       const enabledComponents = (config.components || []).filter(c => c.isEnabled)
       enabledComponents.forEach(comp => {
+        const compMarks = parseFloat(comp.maxMarks) || 0
+        if (compMarks <= 0) return
+
         const isMulti = ['cpe', 'labReport'].includes(comp.key)
         if (isMulti) {
-          const numEvals = comp.numEvaluations || 1
-          const perEvalWeight = (comp.maxMarks || 0) / numEvals
-          for (let ev = 1; ev <= numEvals; ev++) {
-            const evCODoc = evalCOList.find(e => e.componentKey === comp.key && e.evaluationNumber === ev)
-            if (evCODoc && evCODoc.isActive !== false && evCODoc.co) {
-              const normCo = evCODoc.co.replace(/\s+/g, '').toUpperCase()
+          const activeSessions = evalCOList.filter(e => e.componentKey === comp.key && e.isActive !== false && e.co)
+          if (activeSessions.length > 0) {
+            const marksPerSession = compMarks / activeSessions.length
+            activeSessions.forEach(s => {
+              const normCo = s.co.replace(/\s+/g, '').toUpperCase()
               if (normCo.startsWith('CO')) {
-                coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + perEvalWeight
+                coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + marksPerSession
+              }
+            })
+          } else {
+            const fallbackCo = comp.co || evalCOList.find(e => e.componentKey === comp.key && e.co)?.co
+            if (fallbackCo) {
+              const normCo = fallbackCo.replace(/\s+/g, '').toUpperCase()
+              if (normCo.startsWith('CO')) {
+                coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + compMarks
               }
             }
           }
@@ -112,7 +134,7 @@ export async function recalculateAttainments(offeringId) {
           if (comp.co) {
             const normCo = comp.co.replace(/\s+/g, '').toUpperCase()
             if (normCo.startsWith('CO')) {
-              coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + (comp.maxMarks || 0)
+              coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + compMarks
             }
           }
         }
@@ -121,7 +143,8 @@ export async function recalculateAttainments(offeringId) {
       // 2. Calculate obtained marks per student per CO
       students.forEach(student => {
         const sId = student._id.toString()
-        const sDoc = labMarksMap[sId]
+        const sRoll = student.studentId || student.id
+        const sDoc = labMarksMap[sId] || (sRoll ? labMarksMap[sRoll] : null)
         const coObtainedMarks = {}
         for (let i = 1; i <= 12; i++) coObtainedMarks[`CO${i}`] = 0
 
@@ -129,18 +152,30 @@ export async function recalculateAttainments(offeringId) {
           sDoc.componentScores.forEach(cs => {
             const comp = enabledComponents.find(c => c.key === cs.componentKey)
             if (!comp) return
+            const compMarks = parseFloat(comp.maxMarks) || 0
+            if (compMarks <= 0) return
 
             const isMulti = ['cpe', 'labReport'].includes(comp.key)
             if (isMulti) {
-              const numEvals = comp.numEvaluations || 1
-              const perEvalWeight = (comp.maxMarks || 0) / numEvals
+              const activeSessions = evalCOList.filter(e => e.componentKey === comp.key && e.isActive !== false && e.co)
+              const activeCount = activeSessions.length > 0 ? activeSessions.length : (comp.numEvaluations || 1)
+              const perEvalWeight = compMarks / activeCount
+
               ;(cs.evaluationScores || []).forEach(evScore => {
                 const evCODoc = evalCOList.find(e => e.componentKey === comp.key && e.evaluationNumber === evScore.evaluationNumber)
                 if (evCODoc && evCODoc.isActive !== false && evCODoc.co) {
                   const normCo = evCODoc.co.replace(/\s+/g, '').toUpperCase()
                   if (normCo.startsWith('CO')) {
-                    const obtained = evScore.scaledScore !== undefined && evScore.scaledScore !== null ? evScore.scaledScore : (evScore.totalScore || 0)
-                    coObtainedMarks[normCo] = (coObtainedMarks[normCo] || 0) + (Number(obtained) || 0)
+                    let rawObtained = 0
+                    if (evScore.totalScore !== undefined && evScore.totalScore !== null && Number(evScore.totalScore) > 0) {
+                      rawObtained = Number(evScore.totalScore)
+                    } else if (evScore.scaledScore !== undefined && evScore.scaledScore !== null && Number(evScore.scaledScore) > 0) {
+                      rawObtained = Number(evScore.scaledScore)
+                    } else if (evScore.criterionScores && evScore.criterionScores.length > 0) {
+                      rawObtained = evScore.criterionScores.reduce((acc, c) => acc + (Number(c.score) || 0), 0)
+                    }
+                    const sessionContribution = (Math.min(rawObtained, compMarks) / (compMarks || 1)) * perEvalWeight
+                    coObtainedMarks[normCo] = (coObtainedMarks[normCo] || 0) + sessionContribution
                   }
                 }
               })
@@ -148,8 +183,13 @@ export async function recalculateAttainments(offeringId) {
               if (comp.co) {
                 const normCo = comp.co.replace(/\s+/g, '').toUpperCase()
                 if (normCo.startsWith('CO')) {
-                  const obtained = cs.scaledScore !== undefined && cs.scaledScore !== null ? cs.scaledScore : (cs.directScore || 0)
-                  coObtainedMarks[normCo] = (coObtainedMarks[normCo] || 0) + (Number(obtained) || 0)
+                  let obtained = 0
+                  if (cs.directScore !== null && cs.directScore !== undefined) {
+                    obtained = Math.min(Number(cs.directScore) || 0, compMarks)
+                  } else if (cs.scaledScore !== null && cs.scaledScore !== undefined && Number(cs.scaledScore) > 0) {
+                    obtained = Math.min(Number(cs.scaledScore) || 0, compMarks)
+                  }
+                  coObtainedMarks[normCo] = (coObtainedMarks[normCo] || 0) + obtained
                 }
               }
             }
@@ -315,39 +355,55 @@ export async function recalculateAttainments(offeringId) {
       )
     }
 
-    for (let j = 1; j <= 12; j++) {
-      const poKey = `PO${j}`
-      const relatedCOs = []
-      for (let i = 1; i <= 12; i++) {
-        const coKey = `CO${i}`
-        if (coMapping[coKey] && coMapping[coKey][poKey] === 1) {
-          relatedCOs.push(coKey)
+    const studentPOs = {}
+    students.forEach(student => {
+      const sId = student._id.toString()
+      studentPOs[sId] = {}
+      for (let p = 1; p <= 12; p++) {
+        const poKey = `PO${p}`
+        const relatedCOs = []
+        for (let i = 1; i <= 12; i++) {
+          const coKey = `CO${i}`
+          if (coMapping[coKey] && (coMapping[coKey][poKey] === 1 || coMapping[coKey][poKey] === '1')) {
+            relatedCOs.push(coKey)
+          }
+        }
+        if (relatedCOs.length > 0) {
+          const avg = relatedCOs.reduce((s, co) => s + (studentCOs[sId]?.[co] || 0), 0) / relatedCOs.length
+          studentPOs[sId][poKey] = avg
+        } else {
+          studentPOs[sId][poKey] = 0
         }
       }
+    })
 
-      let passMarksPercentage = 0
-      let kpiPercentage = 0
+    for (let j = 1; j <= 12; j++) {
+      const poKey = `PO${j}`
+      const isMapped = Object.keys(coMapping || {}).some(
+        coKey => coMapping[coKey]?.[poKey] === 1 || coMapping[coKey]?.[poKey] === '1'
+      )
 
-      if (relatedCOs.length > 0) {
-        let maxPass = 0
-        let maxKpi = 0
-        relatedCOs.forEach(coKey => {
-          const res = coAttainmentResults[coKey]
-          if (res) {
-            if (res.passMarksPercentage > maxPass) maxPass = res.passMarksPercentage
-            if (res.kpiPercentage > maxKpi) maxKpi = res.kpiPercentage
-          }
+      let passCount = 0
+      let kpiCount = 0
+
+      if (isMapped && students.length > 0) {
+        students.forEach(student => {
+          const sId = student._id.toString()
+          const score = studentPOs[sId]?.[poKey] || 0
+          if (score >= targetPassMarks) passCount++
+          if (score >= kpiPO) kpiCount++
         })
-        passMarksPercentage = maxPass
-        kpiPercentage = maxKpi
       }
 
+      const totalStudents = students.length
+      const passMarksPercentage = totalStudents > 0 ? (passCount / totalStudents) * 100 : 0
+      const kpiPercentage = totalStudents > 0 ? (kpiCount / totalStudents) * 100 : 0
       const attained = kpiPercentage >= kpiPO
 
       await POAttainment.findOneAndUpdate(
         { courseOffering: offeringId, po: poKey },
         { passMarksPercentage, kpiPercentage, attained, updatedAt: new Date() },
-        { upsert: true }
+        { upsert: true, returnDocument: 'after' }
       )
     }
   } catch (err) {
@@ -1413,6 +1469,9 @@ router.post('/teacher/course-offerings/:id/marks-spreadsheet', requireAuth, asyn
 router.get('/teacher/course-offerings/:id/attainment-data', requireAuth, async (req, res) => {
   try {
     const offeringId = req.params.id
+    // Recalculate attainments to guarantee fresh synchronized data
+    await recalculateAttainments(offeringId)
+
     const coAttainmentsRaw = await COAttainment.find({ courseOffering: offeringId })
     const poAttainmentsRaw = await POAttainment.find({ courseOffering: offeringId })
     const offering = await CourseOffering.findById(offeringId)

@@ -29,7 +29,7 @@ import {
  *    - Fullscreen overlay with Minimize button, mode switcher, and bottom Save button.
  *    - Esc key exits fullscreen.
  */
-export default function LabCPEEntry({ offering, students = [], componentKey = 'cpe', componentLabel = 'CPE' }) {
+export default function LabCPEEntry({ offering, students = [], componentKey = 'cpe', componentLabel = 'CPE', onMarksSaved }) {
   const [config, setConfig]                 = useState(null)
   const [evalCOs, setEvalCOs]               = useState([])
   const [marks, setMarks]                   = useState({})
@@ -97,6 +97,9 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
       // Filter eval COs for this component
       setEvalCOs((evalCOData.mappings || []).filter(m => m.componentKey === componentKey))
 
+      // Compute per-eval max limit for validation and clamping (each session is scored out of comp.maxMarks)
+      const perEvalLimit = compCfg ? (compCfg.maxMarks || 20) : 100
+
       // Build DB marks lookup
       const marksLookup = {}
       ;(marksData.marks || []).forEach(m => {
@@ -105,9 +108,18 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
         if (compScore) {
           marksLookup[sid] = {}
           ;(compScore.evaluationScores || []).forEach(ev => {
+            const rawScore = Number(ev.totalScore) || 0
+            const clampedTotal = Math.min(perEvalLimit, Math.max(0, rawScore))
+            const clampedCriteria = (ev.criterionScores || []).map(c => {
+              const critScore = Number(c.score) || 0
+              return {
+                ...c,
+                score: Math.min(perEvalLimit, Math.max(0, critScore))
+              }
+            })
             marksLookup[sid][ev.evaluationNumber] = {
-              totalScore:      ev.totalScore || 0,
-              criterionScores: ev.criterionScores || [],
+              totalScore:      clampedTotal,
+              criterionScores: clampedCriteria,
               isAbsent:        ev.isAbsent || false,
               isCustomRubric:  ev.isCustomRubric || false,
               scaledScore:     ev.scaledScore || 0,
@@ -136,7 +148,29 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
         }
       }
 
-      setMarks(effectiveMarks)
+      // Sanitize effectiveMarks so no pre-existing numbers > perEvalLimit remain
+      const sanitizedMarks = {}
+      Object.keys(effectiveMarks || {}).forEach(sKey => {
+        sanitizedMarks[sKey] = {}
+        Object.keys(effectiveMarks[sKey] || {}).forEach(eNum => {
+          const entry = effectiveMarks[sKey][eNum]
+          if (entry) {
+            const scoreNum = Number(entry.totalScore) || 0
+            const clampedTotal = Math.min(perEvalLimit, Math.max(0, scoreNum))
+            const clampedCrit = (entry.criterionScores || []).map(c => ({
+              ...c,
+              score: Math.min(perEvalLimit, Math.max(0, Number(c.score) || 0))
+            }))
+            sanitizedMarks[sKey][eNum] = {
+              ...entry,
+              totalScore: entry.totalScore === '' ? '' : clampedTotal,
+              criterionScores: clampedCrit
+            }
+          }
+        })
+      })
+
+      setMarks(sanitizedMarks)
     } catch (err) {
       setError(err.message || 'Failed to load data')
     } finally {
@@ -209,7 +243,8 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
   const compCfg = getCompConfig()
   const numEvals = compCfg?.numEvaluations || 1
   const isRubric = compCfg?.scoringMode === 'rubric'
-  const perEvalMax = compCfg ? (compCfg.maxMarks / numEvals) : 0
+  // Each evaluation is scored out of maxMarks (20 for CPE, 10 for Lab Report)
+  const perEvalMax = compCfg ? (compCfg.maxMarks || 20) : 0
 
   const activeEvalNums = useMemo(() => {
     if (!compCfg) return []
@@ -244,7 +279,7 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
 
   // Direct Total Mark Update: auto-splits proportionally across rubric criteria
   const handleDirectTotalChange = (studentId, evalNum, value) => {
-    const numericVal = value === '' ? 0 : Math.max(0, Number(value))
+    const numericVal = value === '' ? 0 : Math.min(perEvalMax, Math.max(0, Number(value)))
     const criteria = getCriteriaForEval(evalNum)
     const criteriaTotalMax = criteria.reduce((s, c) => s + (c.maxScore || 0), 0)
 
@@ -255,7 +290,7 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
         const allocated = Math.round(numericVal * ratio * 10) / 10
         return {
           criterionName: crit.name,
-          score: allocated
+          score: Math.min(crit.maxScore, allocated)
         }
       })
     }
@@ -267,7 +302,7 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
           ...(prev[studentId] || {}),
           [evalNum]: {
             ...(prev[studentId]?.[evalNum] || {}),
-            totalScore: numericVal,
+            totalScore: value === '' ? '' : (String(value).endsWith('.') ? value : numericVal),
             criterionScores: updatedCriteriaScores,
             isAbsent: false,
             isCustomRubric: false
@@ -279,7 +314,7 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
     })
   }
 
-  // Keyboard input handler supporting "A" / "a" for Absent
+  // Keyboard input handler supporting "A" / "a" for Absent and STRICT max validation
   const handleTotalInput = (studentId, evalNum, rawVal) => {
     const val = rawVal.trim().toUpperCase()
     if (val === 'A' || val.endsWith('A')) {
@@ -303,15 +338,31 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
       return
     }
 
-    const numVal = rawVal === '' ? '' : Number(rawVal)
-    if (rawVal === '' || !isNaN(numVal)) {
-      handleDirectTotalChange(studentId, evalNum, rawVal === '' ? 0 : numVal)
+    if (rawVal === '') {
+      handleDirectTotalChange(studentId, evalNum, '')
+      return
+    }
+
+    // Only allow valid decimal digits (prevent letters, symbols)
+    if (!/^\d*\.?\d*$/.test(rawVal)) return
+
+    const numVal = Number(rawVal)
+    if (!isNaN(numVal)) {
+      if (numVal < 0) return
+      if (numVal > perEvalMax) {
+        // STRICT VALIDATION: do not allow entering or displaying greater than perEvalMax!
+        return
+      }
+      handleDirectTotalChange(studentId, evalNum, rawVal)
     }
   }
 
   // Rubric Criterion Mark Update
   const handleCriterionChange = (studentId, evalNum, critName, value) => {
-    const numericVal = value === '' ? 0 : Math.max(0, Number(value))
+    const criteria = getCriteriaForEval(evalNum)
+    const critObj = criteria.find(c => c.name === critName)
+    const critMax = critObj ? (critObj.maxScore || critObj.pts || 100) : perEvalMax
+    const numericVal = value === '' ? 0 : Math.min(critMax, Math.max(0, Number(value)))
 
     setMarks(prev => {
       const stuEvals = prev[studentId] || {}
@@ -320,14 +371,15 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
 
       const existingIdx = oldScores.findIndex(c => c.criterionName === critName)
       let newScores = [...oldScores]
+      const scoreToStore = value === '' ? '' : (String(value).endsWith('.') ? value : numericVal)
       if (existingIdx >= 0) {
-        newScores[existingIdx] = { ...newScores[existingIdx], score: numericVal }
+        newScores[existingIdx] = { ...newScores[existingIdx], score: scoreToStore }
       } else {
-        newScores.push({ criterionName: critName, score: numericVal })
+        newScores.push({ criterionName: critName, score: scoreToStore })
       }
 
-      const newTotal = newScores.reduce((s, c) => s + (c.score || 0), 0)
-      const roundedTotal = Math.round(newTotal * 10) / 10
+      const newTotal = newScores.reduce((s, c) => s + (Number(c.score) || 0), 0)
+      const roundedTotal = Math.min(perEvalMax, Math.round(newTotal * 10) / 10)
 
       const updated = {
         ...prev,
@@ -347,7 +399,7 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
     })
   }
 
-  // Rubric Criterion Keyboard handler supporting "A" / "a"
+  // Rubric Criterion Keyboard handler supporting "A" / "a" and STRICT max validation
   const handleCriterionInput = (studentId, evalNum, critName, rawVal) => {
     const val = rawVal.trim().toUpperCase()
     if (val === 'A' || val.endsWith('A')) {
@@ -371,9 +423,26 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
       return
     }
 
-    const numVal = rawVal === '' ? '' : Number(rawVal)
-    if (rawVal === '' || !isNaN(numVal)) {
-      handleCriterionChange(studentId, evalNum, critName, rawVal === '' ? 0 : numVal)
+    if (rawVal === '') {
+      handleCriterionChange(studentId, evalNum, critName, '')
+      return
+    }
+
+    // Only allow valid decimal digits
+    if (!/^\d*\.?\d*$/.test(rawVal)) return
+
+    const criteria = getCriteriaForEval(evalNum)
+    const critObj = criteria.find(c => c.name === critName)
+    const critMax = critObj ? (critObj.maxScore || critObj.pts || 100) : perEvalMax
+
+    const numVal = Number(rawVal)
+    if (!isNaN(numVal)) {
+      if (numVal < 0) return
+      if (numVal > critMax) {
+        // STRICT VALIDATION: do not allow entering greater than criterion max!
+        return
+      }
+      handleCriterionChange(studentId, evalNum, critName, rawVal)
     }
   }
 
@@ -390,7 +459,7 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
     return Math.round(sum * 10) / 10
   }
 
-  // Calculate scaled total score across all active evaluations
+  // Calculate averaged total score across all active evaluations
   const calculateStudentScaledTotal = (studentId) => {
     const stuMarks = marks[studentId] || {}
     let sumTotal = 0
@@ -399,10 +468,10 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
       sumTotal += calculateEvalSum(ev)
     })
     const compTotalMax = compCfg?.maxMarks || 100
-    const totalPossibleActive = perEvalMax * activeEvalNums.length
-    if (totalPossibleActive <= 0) return 0
-    const scaled = (sumTotal / totalPossibleActive) * compTotalMax
-    return Math.round(scaled * 10) / 10
+    if (activeEvalNums.length <= 0) return 0
+    // Each session is out of compTotalMax; overall component score is the AVERAGE of active sessions
+    const avg = sumTotal / activeEvalNums.length
+    return Math.round(Math.min(compTotalMax, Math.max(0, avg)) * 10) / 10
   }
 
   // Save marks to database
@@ -443,6 +512,7 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
       setRestoredDraftInfo(null)
 
       setTimeout(() => setSuccess(''), 4000)
+      if (onMarksSaved) onMarksSaved()
     } catch (err) {
       setError(err.message || 'Failed to save marks')
     } finally {
@@ -773,7 +843,7 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
               )}
             </div>
             <p className="text-xs text-gray-500 font-medium mt-1">
-              Max {compCfg.maxMarks} marks total · {perEvalMax.toFixed(1)} marks per session · Type <span className="font-bold text-red-600">&quot;A&quot;</span> in any cell to mark absent.
+              Max {compCfg.maxMarks} marks total · {perEvalMax} max per session (Averaged to {compCfg.maxMarks}) · Type <span className="font-bold text-red-600">&quot;A&quot;</span> in any cell to mark absent.
             </p>
           </div>
 

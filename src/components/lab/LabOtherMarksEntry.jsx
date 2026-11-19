@@ -4,7 +4,7 @@ import { Save, Loader2, AlertCircle, CheckCircle2, AlertTriangle } from 'lucide-
 
 const SIMPLE_COMPONENTS = ['labFinal', 'midQuiz', 'viva', 'attendance', 'assignment', 'project']
 
-export default function LabOtherMarksEntry({ offering, students = [] }) {
+export default function LabOtherMarksEntry({ offering, students = [], initialComponentKey = '', onMarksSaved }) {
   const [config, setConfig] = useState(null)
   const [marks, setMarks] = useState({}) // { [compKey]: { [studentId]: { score: number|string, isAbsent: boolean } } }
   const [loading, setLoading] = useState(true)
@@ -18,6 +18,12 @@ export default function LabOtherMarksEntry({ offering, students = [] }) {
   const effectiveStudents = useMemo(() => {
     return (students && students.length > 0) ? students : localStudents
   }, [students, localStudents])
+
+  useEffect(() => {
+    if (initialComponentKey) {
+      setSelectedCompKey(initialComponentKey)
+    }
+  }, [initialComponentKey])
 
   useEffect(() => {
     if (offering?._id) loadAll()
@@ -48,7 +54,9 @@ export default function LabOtherMarksEntry({ offering, students = [] }) {
 
       // Determine enabled simple components
       const enabledSimple = (cfg?.components || []).filter(c => SIMPLE_COMPONENTS.includes(c.key) && c.isEnabled)
-      const initialCompKey = enabledSimple[0]?.key || SIMPLE_COMPONENTS[0]
+      const initialCompKey = initialComponentKey && enabledSimple.some(c => c.key === initialComponentKey)
+        ? initialComponentKey
+        : (enabledSimple[0]?.key || SIMPLE_COMPONENTS[0])
       setSelectedCompKey(prev => prev && enabledSimple.some(c => c.key === prev) ? prev : initialCompKey)
 
       // Parse backend marks
@@ -59,9 +67,17 @@ export default function LabOtherMarksEntry({ offering, students = [] }) {
         ;(m.componentScores || []).forEach(cs => {
           if (SIMPLE_COMPONENTS.includes(cs.componentKey)) {
             if (!lookup[cs.componentKey]) lookup[cs.componentKey] = {}
+            const compCfg = (cfg?.components || []).find(c => c.key === cs.componentKey)
+            const compMax = compCfg?.maxMarks !== undefined ? compCfg.maxMarks : 100
             const isAbs = Boolean(cs.isAbsent)
+            let scoreVal = ''
+            if (isAbs) {
+              scoreVal = 'A'
+            } else if (cs.directScore !== null && cs.directScore !== undefined && cs.directScore !== '') {
+              scoreVal = Math.min(compMax, Math.max(0, Number(cs.directScore) || 0))
+            }
             lookup[cs.componentKey][sid] = {
-              score: isAbs ? 'A' : (cs.directScore !== null && cs.directScore !== undefined ? cs.directScore : ''),
+              score: scoreVal,
               isAbsent: isAbs
             }
           }
@@ -75,7 +91,19 @@ export default function LabOtherMarksEntry({ offering, students = [] }) {
         try {
           const parsedDraft = JSON.parse(savedDraftStr)
           if (parsedDraft?.marks && typeof parsedDraft.marks === 'object') {
-            lookup[initialCompKey] = { ...lookup[initialCompKey], ...parsedDraft.marks }
+            const draftCompCfg = (cfg?.components || []).find(c => c.key === initialCompKey)
+            const draftCompMax = draftCompCfg?.maxMarks !== undefined ? draftCompCfg.maxMarks : 100
+            const sanitizedDraftMarks = {}
+            Object.entries(parsedDraft.marks).forEach(([sId, mObj]) => {
+              if (mObj && typeof mObj === 'object') {
+                let sc = mObj.score
+                if (!mObj.isAbsent && sc !== '' && sc !== null && sc !== undefined) {
+                  sc = Math.min(draftCompMax, Math.max(0, Number(sc) || 0))
+                }
+                sanitizedDraftMarks[sId] = { ...mObj, score: sc }
+              }
+            })
+            lookup[initialCompKey] = { ...lookup[initialCompKey], ...sanitizedDraftMarks }
             setRestoredDraftInfo({
               compKey: initialCompKey,
               timestamp: parsedDraft.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -107,9 +135,21 @@ export default function LabOtherMarksEntry({ offering, students = [] }) {
       try {
         const parsedDraft = JSON.parse(savedDraftStr)
         if (parsedDraft?.marks && typeof parsedDraft.marks === 'object') {
+          const activeCfg = (config?.components || []).find(c => c.key === newKey)
+          const compMax = activeCfg?.maxMarks !== undefined ? activeCfg.maxMarks : 100
+          const sanitizedDraft = {}
+          Object.entries(parsedDraft.marks).forEach(([sId, mObj]) => {
+            if (mObj && typeof mObj === 'object') {
+              let sc = mObj.score
+              if (!mObj.isAbsent && sc !== '' && sc !== null && sc !== undefined) {
+                sc = Math.min(compMax, Math.max(0, Number(sc) || 0))
+              }
+              sanitizedDraft[sId] = { ...mObj, score: sc }
+            }
+          })
           setMarks(prev => ({
             ...prev,
-            [newKey]: { ...(prev[newKey] || {}), ...parsedDraft.marks }
+            [newKey]: { ...(prev[newKey] || {}), ...sanitizedDraft }
           }))
           setRestoredDraftInfo({
             compKey: newKey,
@@ -146,24 +186,60 @@ export default function LabOtherMarksEntry({ offering, students = [] }) {
     }
   }
 
-  // Update mark for a single student
+  // Update mark for a single student with STRICT max validation
   const updateMark = (studentId, rawValue, maxMarks) => {
     const trimmed = String(rawValue).trim()
     const isAbs = trimmed.toUpperCase() === 'A'
 
-    let finalScore = trimmed
     if (isAbs) {
-      finalScore = 'A'
-    } else if (trimmed === '') {
-      finalScore = ''
-    } else {
-      const num = Number(trimmed)
-      if (!isNaN(num)) {
-        if (num < 0) finalScore = '0'
-        else if (num > maxMarks) finalScore = String(maxMarks)
-        else finalScore = trimmed
-      }
+      setMarks(prev => {
+        const currentCompMarks = prev[selectedCompKey] || {}
+        const updatedCompMarks = {
+          ...currentCompMarks,
+          [studentId]: {
+            score: 'A',
+            isAbsent: true
+          }
+        }
+        saveToDraftStorage(selectedCompKey, updatedCompMarks)
+        return {
+          ...prev,
+          [selectedCompKey]: updatedCompMarks
+        }
+      })
+      return
     }
+
+    if (trimmed === '') {
+      setMarks(prev => {
+        const currentCompMarks = prev[selectedCompKey] || {}
+        const updatedCompMarks = {
+          ...currentCompMarks,
+          [studentId]: {
+            score: '',
+            isAbsent: false
+          }
+        }
+        saveToDraftStorage(selectedCompKey, updatedCompMarks)
+        return {
+          ...prev,
+          [selectedCompKey]: updatedCompMarks
+        }
+      })
+      return
+    }
+
+    // Only allow valid decimal digits
+    if (!/^\d*\.?\d*$/.test(trimmed)) return
+
+    const num = Number(trimmed)
+    if (isNaN(num)) return
+    if (num < 0 || num > maxMarks) {
+      // STRICT VALIDATION: do not allow entering or displaying greater than maxMarks!
+      return
+    }
+
+    const finalScore = String(rawValue).endsWith('.') ? rawValue : num
 
     setMarks(prev => {
       const currentCompMarks = prev[selectedCompKey] || {}
@@ -171,7 +247,7 @@ export default function LabOtherMarksEntry({ offering, students = [] }) {
         ...currentCompMarks,
         [studentId]: {
           score: finalScore,
-          isAbsent: isAbs
+          isAbsent: false
         }
       }
       saveToDraftStorage(selectedCompKey, updatedCompMarks)
@@ -220,6 +296,7 @@ export default function LabOtherMarksEntry({ offering, students = [] }) {
 
       setSuccess(`Marks saved for ${compConfig?.name || selectedCompKey}!`)
       setTimeout(() => setSuccess(''), 3500)
+      if (onMarksSaved) onMarksSaved()
     } catch (err) {
       setError(err.message || 'Failed to save marks')
     } finally {

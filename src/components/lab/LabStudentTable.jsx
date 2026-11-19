@@ -142,7 +142,7 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
 
       if (isMultiEval) {
         const numEvals = comp.numEvaluations || 1
-        const perEvalMax = comp.maxMarks / numEvals
+        const perEvalMax = comp.maxMarks || 20
         const compEvalCOs = evalCOs.filter(e => e.componentKey === comp.key)
 
         // Only active evaluations
@@ -208,6 +208,26 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
               }]
             })
           }
+        })
+
+        // Add Total (Average) Column for multi-eval component
+        sessions.push({
+          evalNum: 'total',
+          isTotalCol: true,
+          title: 'Total',
+          co: '',
+          perEvalMax: comp.maxMarks,
+          isRubricView: false,
+          criteria: [],
+          cols: [{
+            id: `${comp.key}_component_total`,
+            label: 'Total',
+            maxScore: comp.maxMarks,
+            isCriterion: false,
+            isComponentTotal: true,
+            evalNum: 'total',
+            compKey: comp.key
+          }]
         })
 
         struct.push({
@@ -279,7 +299,33 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
         scores[comp.key] = {}
 
         if (comp.isMultiEval) {
+          // Calculate student's average across active evaluations
+          let compAvg = cs?.scaledScore
+          if (compAvg === undefined || compAvg === null) {
+            const evals = cs?.evaluationScores || []
+            const activeEvals = comp.sessions.filter(s => !s.isTotalCol)
+            let sum = 0
+            let count = 0
+            activeEvals.forEach(s => {
+              const ev = evals.find(e => e.evaluationNumber === s.evalNum)
+              if (ev && !ev.isAbsent) {
+                sum += (ev.totalScore || 0)
+              }
+              count++
+            })
+            compAvg = count > 0 ? (sum / count) : 0
+          }
+          const finalCompScore = Math.min(comp.maxMarks, Math.round(Number(compAvg) * 10) / 10)
+
           comp.sessions.forEach(sess => {
+            if (sess.isTotalCol) {
+              const cid = sess.cols[0].id
+              colMarks[cid] = finalCompScore
+              colTotals[cid] = (colTotals[cid] || 0) + finalCompScore
+              colCounts[cid] = (colCounts[cid] || 0) + 1
+              return
+            }
+
             const ev = cs?.evaluationScores?.find(e => e.evaluationNumber === sess.evalNum)
             const isAbsent = ev?.isAbsent || false
 
@@ -315,7 +361,7 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
             }
           })
 
-          totalCalculatedMark += (cs?.scaledScore || 0)
+          totalCalculatedMark += (cs?.scaledScore !== undefined && cs?.scaledScore !== null ? cs.scaledScore : finalCompScore)
         } else {
           // Simple component
           const sess = comp.sessions?.[0]
@@ -537,17 +583,25 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
                     return (
                       <th
                         key={col.id}
-                        className={`px-2 py-2.5 border border-green-300 ${widthClass} text-center bg-green-50/90`}
+                        className={`px-2 py-2.5 border border-green-300 ${widthClass} text-center ${
+                          col.isComponentTotal ? 'bg-emerald-100/90 text-emerald-950 font-black' : 'bg-green-50/90'
+                        }`}
                       >
-                        <div className="text-xs font-bold text-green-950 tracking-tight whitespace-nowrap">
-                          {sess.title}
+                        <div className={`text-xs font-bold tracking-tight whitespace-nowrap ${col.isComponentTotal ? 'text-emerald-950 font-black' : 'text-green-950'}`}>
+                          {col.isComponentTotal ? 'Total' : sess.title}
                         </div>
-                        {sess.co && (
-                          <div className="text-[10px] font-semibold text-green-700">
-                            ({sess.co})
+                        {col.isComponentTotal ? (
+                          <div className="text-[10px] font-semibold text-emerald-800">
+                            (Avg)
                           </div>
+                        ) : (
+                          sess.co && (
+                            <div className="text-[10px] font-semibold text-green-700">
+                              ({sess.co})
+                            </div>
+                          )
                         )}
-                        <div className="text-[9px] font-normal text-gray-500 whitespace-nowrap">
+                        <div className={`text-[9px] font-normal whitespace-nowrap ${col.isComponentTotal ? 'text-emerald-800 font-semibold' : 'text-gray-500'}`}>
                           Max: {col.maxScore}
                         </div>
                       </th>
@@ -615,12 +669,20 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
                       // Normal / Rubric columns
                       return (sess.cols || []).map(col => {
                         const markVal = sr.colMarks?.[col.id]
+                        const isCompTotal = col.isComponentTotal
+
                         return (
                           <td
                             key={col.id}
-                            className="px-2 py-2 border border-gray-200 text-center text-xs font-normal text-gray-700 group-hover:bg-emerald-50/30 transition-colors duration-150"
+                            className={`px-2 py-2 border border-gray-200 text-center text-xs transition-colors duration-150 ${
+                              isCompTotal
+                                ? 'font-bold text-emerald-950 bg-emerald-50/60 group-hover:bg-emerald-100/70'
+                                : 'font-normal text-gray-700 group-hover:bg-emerald-50/30'
+                            }`}
                           >
-                            {markVal !== undefined ? markVal : 0}
+                            {markVal !== undefined 
+                              ? (isCompTotal ? (Number(markVal) % 1 === 0 ? Number(markVal) : Number(markVal).toFixed(1)) : markVal) 
+                              : 0}
                           </td>
                         )
                       })
@@ -663,10 +725,16 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
                 (comp.sessions || []).map(sess =>
                   (sess.cols || []).map(col => {
                     const avg = summaryStats.colAverages?.[col.id]
+                    const isCompTotal = col.isComponentTotal
+
                     return (
                       <td
                         key={col.id}
-                        className="px-2 py-2 border border-green-300 text-center text-xs font-bold text-green-950 bg-green-50"
+                        className={`px-2 py-2 border border-green-300 text-center text-xs font-bold ${
+                          isCompTotal
+                            ? 'text-emerald-950 bg-emerald-100/90 font-black'
+                            : 'text-green-950 bg-green-50'
+                        }`}
                       >
                         {avg !== undefined ? avg.toFixed(1) : '-'}
                       </td>

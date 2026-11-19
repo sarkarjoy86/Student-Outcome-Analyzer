@@ -128,7 +128,7 @@ router.put("/copo-requests/:id/dismiss", requireAuth, async (req, res) => {
     const request = await COPORequest.findOneAndUpdate(
       { _id: id, teacher: user._id },
       { dismissedByTeacher: true },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!request) {
       return res.status(404).json({ message: "Request not found or access denied." });

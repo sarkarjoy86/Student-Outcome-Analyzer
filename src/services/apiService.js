@@ -1493,4 +1493,16 @@ export const apiService = {
     return handleResponse(res);
   },
 
+
+  async getLabStudentCOData(offeringId) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/student-co-data`);
+    return handleResponse(res);
+  },
+
+  async deleteLabSession(offeringId, componentKey, evalNum) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/session/${componentKey}/${evalNum}`, {
+      method: 'DELETE',
+    });
+    return handleResponse(res);
+  },
 };

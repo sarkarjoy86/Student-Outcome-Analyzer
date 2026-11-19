@@ -33,7 +33,13 @@ const componentSchema = new mongoose.Schema({
   rubricCriteria: [rubricCriterionSchema],
 
   // CO mapping for simple components (labFinal, midQuiz, viva, attendance, assignment, project)
-  co: { type: String, trim: true, default: '' }
+  co: { type: String, trim: true, default: '' },
+
+  // Completion status: marked by teacher when multi-session evaluation is fully concluded
+  isCompleted: { type: Boolean, default: false },
+
+  // Optional date for component (e.g. exam date)
+  date: { type: String, trim: true, default: '' }
 }, { _id: false })
 
 const labAssessmentConfigSchema = new mongoose.Schema({

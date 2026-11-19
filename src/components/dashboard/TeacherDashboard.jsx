@@ -298,9 +298,103 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
 
   const [students, setStudents] = useState([])
   const [assessments, setAssessments] = useState([])
+  const [labAssessmentConfig, setLabAssessmentConfig] = useState(null) // For sessional courses
+  const [labEvalCOs, setLabEvalCOs] = useState([]) // For sessional evaluation sessions & CO mappings
+  const [labStudentMarks, setLabStudentMarks] = useState([]) // For sessional student marks
+  const [sessionalStudentCOs, setSessionalStudentCOs] = useState({}) // Per-student CO% for heatmap
+  const [sessionalStudentPOs, setSessionalStudentPOs] = useState({}) // Per-student PO% for heatmap
+  const [reportsDataVersion, setReportsDataVersion] = useState(0) // Increments to force ComprehensiveReports remount after marks save
   const [qBankPapers, setQBankPapers] = useState([])
   const [activeAssessmentForPaper, setActiveAssessmentForPaper] = useState(null)
   const [updatingCOAssessmentId, setUpdatingCOAssessmentId] = useState(null)
+  const [selectedLabOtherCompKey, setSelectedLabOtherCompKey] = useState('')
+
+  const refreshDashboardData = useCallback(async () => {
+    const offId = offering?._id || propOffering?._id
+    if (!offId) return
+    try {
+      const actRes = await apiService.getRecentActivities(offId)
+      if (actRes?.activities) {
+        const formattedActs = actRes.activities.map(act => {
+          const diffMs = Date.now() - new Date(act.createdAt).getTime()
+          const diffMins = Math.floor(diffMs / 60000)
+          const diffHours = Math.floor(diffMins / 60)
+          const diffDays = Math.floor(diffHours / 24)
+
+          let relativeTime = 'Just now'
+          if (diffDays > 0) relativeTime = `${diffDays} day${diffDays > 1 ? 's' : ''} ago`
+          else if (diffHours > 0) relativeTime = `${diffHours} hour${diffHours > 1 ? 's' : ''} ago`
+          else if (diffMins > 0) relativeTime = `${diffMins} min${diffMins > 1 ? 's' : ''} ago`
+          return { ...act, relativeTime }
+        })
+        setActivities(formattedActs)
+      }
+
+      const isSessionalCourse = offering?.course?.courseType === 'sessional'
+      if (isSessionalCourse) {
+        const [marksRes, cfgRes, evalRes, coRes] = await Promise.allSettled([
+          apiService.getLabMarks(offId),
+          apiService.getLabConfig(offId),
+          apiService.getLabEvaluationCO(offId),
+          apiService.getLabStudentCOData(offId)
+        ])
+        if (marksRes.status === 'fulfilled' && marksRes.value?.marks) {
+          setLabStudentMarks(marksRes.value.marks)
+        }
+        if (cfgRes.status === 'fulfilled' && cfgRes.value?.config) {
+          setLabAssessmentConfig(cfgRes.value.config)
+        }
+        if (evalRes.status === 'fulfilled' && evalRes.value?.mappings) {
+          setLabEvalCOs(evalRes.value.mappings)
+        }
+        if (coRes.status === 'fulfilled') {
+          if (coRes.value?.studentCOs) setSessionalStudentCOs(coRes.value.studentCOs)
+          if (coRes.value?.studentPOs) setSessionalStudentPOs(coRes.value.studentPOs)
+        }
+      }
+      setReportsDataVersion(prev => prev + 1)
+    } catch (err) {
+      console.warn('Could not refresh dashboard data:', err)
+    }
+  }, [offering, propOffering])
+
+  useEffect(() => {
+    if (activeTab === 'overview' && (offering?._id || propOffering?._id)) {
+      refreshDashboardData()
+    }
+  }, [activeTab, offering?._id, propOffering?._id, refreshDashboardData])
+
+  useEffect(() => {
+    if ((activeTab === 'attainment' || activeTab === 'reports') && offering?._id) {
+      const isSessionalCourse = offering?.course?.courseType === 'sessional'
+      if (isSessionalCourse) {
+        Promise.allSettled([
+          apiService.getLabStudentCOData(offering._id),
+          apiService.getAttainmentData(offering._id),
+          apiService.getLabConfig(offering._id),
+          apiService.getLabEvaluationCO(offering._id),
+          apiService.getLabMarks(offering._id),
+        ]).then(([coRes, attRes, cfgRes, evalRes, marksRes]) => {
+          if (coRes.status === 'fulfilled') {
+            if (coRes.value?.studentCOs) setSessionalStudentCOs(coRes.value.studentCOs)
+            if (coRes.value?.studentPOs) setSessionalStudentPOs(coRes.value.studentPOs)
+          }
+          if (attRes.status === 'fulfilled' && attRes.value) {
+            if (attRes.value?.coAttainments || attRes.value?.poAttainments) setAttainmentData(attRes.value)
+            if (attRes.value?.kpiConfig) setKpiInput(attRes.value.kpiConfig)
+          }
+          if (cfgRes.status === 'fulfilled' && cfgRes.value?.config) setLabAssessmentConfig(cfgRes.value.config)
+          if (evalRes.status === 'fulfilled' && evalRes.value?.mappings) setLabEvalCOs(evalRes.value.mappings)
+          if (marksRes.status === 'fulfilled' && marksRes.value?.marks) setLabStudentMarks(marksRes.value.marks)
+        }).catch(err => console.warn('Could not refresh data for reports/attainment tab:', err))
+      } else {
+        apiService.getAttainmentData(offering._id).then(res => {
+          if (res?.coAttainments || res?.poAttainments) setAttainmentData(res)
+          if (res?.kpiConfig) setKpiInput(res.kpiConfig)
+        }).catch(err => console.warn('Could not refresh attainment data:', err))
+      }
+    }
+  }, [activeTab, offering?._id])
 
   // Reference Notes States (Persistent per normalized course key)
   const activeCourseId = getNormalizedCourseKey(offering)
@@ -736,6 +830,64 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
 
   // Live computed attainment data as threshold sliders change
   const liveAttainmentData = useMemo(() => {
+    const isSessionalCourse = offering?.course?.courseType === 'sessional'
+
+    if (isSessionalCourse) {
+      const studentsList = marksSpreadsheetData?.students?.length > 0 ? marksSpreadsheetData.students : (students || [])
+      if (!studentsList || studentsList.length === 0) return null
+
+      const hasCOData = Object.keys(sessionalStudentCOs || {}).length > 0
+      if (!hasCOData) return null
+
+      const coAttainment = {}
+      for (let c = 1; c <= 12; c++) {
+        const coKey = `CO${c}`
+        let passCount = 0
+        let kpiCount = 0
+        studentsList.forEach(st => {
+          const roll = st.id || st.studentId || st._id?.toString()
+          const mongoId = st._id?.toString()
+          const scores = sessionalStudentCOs?.[roll] || (mongoId ? sessionalStudentCOs?.[mongoId] : null) || {}
+          const pct = scores[coKey] || 0
+          if (pct >= kpiInput.targetPassMarks) passCount++
+          if (pct >= kpiInput.kpiCO) kpiCount++
+        })
+        const total = studentsList.length
+        const passMarksPercentage = total > 0 ? Math.round((passCount / total) * 1000) / 10 : 0
+        const kpiPercentage = total > 0 ? Math.round((kpiCount / total) * 1000) / 10 : 0
+        coAttainment[coKey] = {
+          passMarksPercentage,
+          kpiPercentage,
+          attained: kpiPercentage >= kpiInput.kpiCO
+        }
+      }
+
+      const poAttainment = {}
+      for (let p = 1; p <= 12; p++) {
+        const poKey = `PO${p}`
+        let passCount = 0
+        let kpiCount = 0
+        studentsList.forEach(st => {
+          const roll = st.id || st.studentId || st._id?.toString()
+          const mongoId = st._id?.toString()
+          const scores = sessionalStudentPOs?.[roll] || (mongoId ? sessionalStudentPOs?.[mongoId] : null) || {}
+          const pct = scores[poKey] || 0
+          if (pct >= kpiInput.targetPassMarks) passCount++
+          if (pct >= kpiInput.kpiPO) kpiCount++
+        })
+        const total = studentsList.length
+        const passMarksPercentage = total > 0 ? Math.round((passCount / total) * 1000) / 10 : 0
+        const kpiPercentage = total > 0 ? Math.round((kpiCount / total) * 1000) / 10 : 0
+        poAttainment[poKey] = {
+          passMarksPercentage,
+          kpiPercentage,
+          attained: kpiPercentage >= kpiInput.kpiPO
+        }
+      }
+
+      return { coAttainment, poAttainment }
+    }
+
     if (
       marksSpreadsheetData &&
       marksSpreadsheetData.students &&
@@ -768,7 +920,7 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
       )
     }
     return null
-  }, [marksSpreadsheetData, assessments, coMapping, kpiInput])
+  }, [marksSpreadsheetData, assessments, coMapping, kpiInput, offering, students, sessionalStudentCOs, sessionalStudentPOs])
  
   // Question Bank Drill-down Path State
   const [qBankPath, setQBankPath] = useState({ type: null, session: null, section: null })
@@ -923,6 +1075,268 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
 
   const allRemindersList = useMemo(() => {
     const list = []
+    const isSessional = offering?.course?.courseType === 'sessional'
+
+    if (isSessional) {
+      // ══════════════════════════════════════════════════════════
+      // SESSIONAL / LAB COURSE REMINDERS
+      // ══════════════════════════════════════════════════════════
+      const sessionalStudents = (students && students.length > 0) ? students : (marksSpreadsheetData?.students || [])
+      const enabledComponents = (labAssessmentConfig?.components || []).filter(c => c.isEnabled && (Number(c.maxMarks) || 0) > 0)
+
+      if (enabledComponents.length === 0) {
+        list.push({
+          type: 'assessment_missing',
+          id: `lab_config_missing_${offering._id}`,
+          priority: 1, // High Priority
+          title: 'Setup Lab Assessments',
+          text: 'No lab assessment components configured yet. Go to Lab Assessments tab to set up CPE, Lab Report, and other components.',
+          actionLabel: 'Lab Assessments',
+          actionTab: 'labSetup'
+        })
+      } else {
+        const totalMarks = enabledComponents.reduce((acc, c) => acc + (Number(c.maxMarks) || 0), 0)
+        if (totalMarks !== 100) {
+          list.push({
+            type: 'assessment_missing',
+            id: `lab_total_marks_mismatch_${offering._id}`,
+            priority: 2,
+            title: 'Lab Marks Allocation Incomplete',
+            text: `Configured lab component marks currently sum to ${totalMarks}/100. Total must be exactly 100 marks.`,
+            actionLabel: 'Review Allocation',
+            actionTab: 'labSetup'
+          })
+        }
+
+        const compDisplayNames = {
+          cpe: 'Continuous Performance Evaluation (CPE)',
+          labReport: 'Lab Report',
+          labFinal: 'Lab Final',
+          midQuiz: 'Mid-Term / Quiz',
+          viva: 'Viva-Voce',
+          attendance: 'Attendance',
+          assignment: 'Assignment',
+          project: 'Project'
+        }
+
+        // Student marks lookup
+        const studentMarksLookup = {}
+        ;(labStudentMarks || []).forEach(m => {
+          const sMongoId = m.student?._id?.toString() || m.student?.toString()
+          const sRollId = m.student?.studentId || m.student?.id
+          if (sMongoId) studentMarksLookup[sMongoId] = m
+          if (sRollId) studentMarksLookup[sRollId] = m
+        })
+
+        enabledComponents.forEach(comp => {
+          const isMulti = ['cpe', 'labReport'].includes(comp.key)
+          const compName = compDisplayNames[comp.key] || comp.name || comp.key
+
+          if (isMulti) {
+            const activeSessions = (labEvalCOs || []).filter(e => e.componentKey === comp.key && e.isActive !== false)
+            if (activeSessions.length === 0) {
+              list.push({
+                type: 'assessment_missing',
+                id: `lab_active_sessions_missing_${comp.key}`,
+                priority: 2,
+                title: `Configure Sessions: ${compName}`,
+                text: `${compName} has no active sessions. Please activate at least one session in Lab Assessments.`,
+                actionLabel: 'Configure Sessions',
+                actionTab: 'labSetup'
+              })
+            } else {
+              activeSessions.forEach(session => {
+                const evalNum = session.evaluationNumber
+                const sessionLabel = comp.key === 'cpe' ? `Evaluation ${evalNum < 10 ? '0' + evalNum : evalNum}` : `Report ${evalNum < 10 ? '0' + evalNum : evalNum}`
+
+                // Check CO Mapping
+                if (!session.co || session.co.trim() === '' || session.co.includes('Select CO')) {
+                  list.push({
+                    type: 'mapping',
+                    id: `lab_co_missing_${comp.key}_session_${evalNum}`,
+                    priority: 2,
+                    title: `CO Mapping Pending: ${compName} (${sessionLabel})`,
+                    text: `${compName} - ${sessionLabel} has no mapped Course Outcome (CO). Map a CO to calculate outcome attainment.`,
+                    actionLabel: 'Map CO',
+                    actionTab: 'labSetup'
+                  })
+                }
+
+                // Check Marks Entry
+                if (sessionalStudents.length > 0) {
+                  let enteredCount = 0
+                  sessionalStudents.forEach(st => {
+                    const sMongoId = st._id?.toString()
+                    const sRoll = st.id || st.studentId
+                    const labDoc = studentMarksLookup[sMongoId] || (sRoll ? studentMarksLookup[sRoll] : null)
+                    if (labDoc && labDoc.componentScores) {
+                      const cs = labDoc.componentScores.find(c => c.componentKey === comp.key)
+                      if (cs && cs.evaluationScores) {
+                        const ev = cs.evaluationScores.find(e => e.evaluationNumber === evalNum)
+                        if (ev) {
+                          if (ev.isAbsent) {
+                            enteredCount++
+                          } else if (ev.totalScore !== undefined && ev.totalScore !== null && ev.totalScore !== '') {
+                            enteredCount++
+                          } else if (ev.criterionScores && ev.criterionScores.length > 0 && ev.criterionScores.some(c => c.score !== undefined && c.score !== null && c.score !== '' && Number(c.score) >= 0)) {
+                            enteredCount++
+                          }
+                        }
+                      }
+                    }
+                  })
+
+                  if (enteredCount < sessionalStudents.length) {
+                    list.push({
+                      type: 'marks',
+                      id: `lab_marks_pending_${comp.key}_session_${evalNum}`,
+                      priority: 1, // High Priority
+                      title: `Pending Marks: ${comp.key === 'cpe' ? 'CPE' : 'Lab Report'} (${sessionLabel})`,
+                      text: `Marks for ${comp.key === 'cpe' ? 'CPE' : 'Lab Report'} (${sessionLabel}) are not fully entered. (${enteredCount}/${sessionalStudents.length} student marks recorded)`,
+                      actionLabel: 'Enter Marks',
+                      actionTab: comp.key === 'cpe' ? 'labCPE' : 'labReport',
+                      actionSessionNum: evalNum
+                    })
+                  }
+                }
+              })
+            }
+          } else {
+            // Simple components: labFinal, midQuiz, viva, attendance, assignment, project
+            if (!comp.co || comp.co.trim() === '' || comp.co.includes('Select CO')) {
+              list.push({
+                type: 'mapping',
+                id: `lab_co_missing_${comp.key}`,
+                priority: 2,
+                title: `CO Mapping Pending: ${compName}`,
+                text: `${compName} has no mapped Course Outcome (CO). Map a CO to calculate outcome attainment.`,
+                actionLabel: 'Map CO',
+                actionTab: 'labSetup'
+              })
+            }
+
+            if (sessionalStudents.length > 0) {
+              let enteredCount = 0
+              sessionalStudents.forEach(st => {
+                const sMongoId = st._id?.toString()
+                const sRoll = st.id || st.studentId
+                const labDoc = studentMarksLookup[sMongoId] || (sRoll ? studentMarksLookup[sRoll] : null)
+                if (labDoc && labDoc.componentScores) {
+                  const cs = labDoc.componentScores.find(c => c.componentKey === comp.key)
+                  if (cs) {
+                    if (cs.isAbsent) {
+                      enteredCount++
+                    } else if (cs.directScore !== null && cs.directScore !== undefined && cs.directScore !== '') {
+                      enteredCount++
+                    }
+                  }
+                }
+              })
+
+              if (enteredCount < sessionalStudents.length) {
+                list.push({
+                  type: 'marks',
+                  id: `lab_marks_pending_${comp.key}`,
+                  priority: 1, // High Priority
+                  title: `Pending Marks: ${compName}`,
+                  text: `Marks for ${compName} are not fully entered. (${enteredCount}/${sessionalStudents.length} student marks recorded)`,
+                  actionLabel: 'Enter Marks',
+                  actionTab: 'labOtherMarks',
+                  actionComponentKey: comp.key
+                })
+              }
+            }
+          }
+        })
+      }
+
+      // Check Course Surveys for sessional
+      if (survey) {
+        const now = new Date()
+        const closeDate = new Date(survey.closeDate)
+        const openDate = new Date(survey.openDate)
+        const surveyClosed = closeDate < now
+        const surveyOpened = openDate <= now && !surveyClosed
+        const formattedCloseDate = closeDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }) + ', ' + closeDate.getFullYear()
+
+        if (survey.status === 'Published' && surveyOpened) {
+          const daysLeft = Math.ceil((closeDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+          list.push({
+            type: 'survey',
+            id: `survey_active_${survey._id}`,
+            priority: 2,
+            title: 'Course Survey is Open',
+            text: `The active questionnaire is open and closes on ${formattedCloseDate} (${daysLeft} day${daysLeft > 0 ? (daysLeft > 1 ? 's' : '') : 's'} remaining). Submissions: ${surveyResponsesCount} student${surveyResponsesCount === 1 ? '' : 's'}.`,
+            actionLabel: 'Manage Survey',
+            actionTab: 'evaluation'
+          })
+        } else if (survey.status === 'Draft') {
+          list.push({
+            type: 'survey',
+            id: `survey_draft_${survey._id}`,
+            priority: 3,
+            title: 'Draft Survey Configured',
+            text: `A course feedback survey is structured but has not been published yet. Students cannot access drafts.`,
+            actionLabel: 'Publish Survey',
+            actionTab: 'evaluation'
+          })
+        }
+      } else {
+        list.push({
+          type: 'survey',
+          id: `survey_missing_${offering._id}`,
+          priority: 3,
+          title: 'Setup Course Survey',
+          text: `No student feedback survey is configured for this offering.`,
+          actionLabel: 'Configure Survey',
+          actionTab: 'evaluation'
+        })
+      }
+
+      // Teacher Requests (CO-PO approval / rejection)
+      if (teacherRequests && teacherRequests.length > 0) {
+        teacherRequests.forEach(req => {
+          const courseCode = offering.course?.courseCode || 'course'
+          const reviewTime = req.reviewedAt ? new Date(req.reviewedAt).getTime() : 0
+          const isRecentDecision = !reviewTime || (Date.now() - reviewTime < 14 * 24 * 3600 * 1000)
+
+          if (req.status === 'pending') {
+            list.push({
+              type: 'copo_request_pending',
+              id: `copo_req_${req._id}`,
+              priority: 2,
+              title: 'CO-PO Request Pending',
+              text: `Your change request for ${courseCode} is awaiting Admin / Head review.`,
+              actionLabel: 'View Request',
+              actionTab: 'coMapping'
+            })
+          } else if (req.status === 'approved' && isRecentDecision) {
+            list.push({
+              type: 'copo_request_approved',
+              id: `copo_req_${req._id}`,
+              priority: 2,
+              title: 'CO-PO Request Approved! 🎉',
+              text: `Your requested CO-PO changes for ${courseCode} have been approved by Admin and updated in Course Database.`,
+              actionLabel: 'View Mappings',
+              actionTab: 'coMapping'
+            })
+          } else if (req.status === 'rejected' && isRecentDecision) {
+            list.push({
+              type: 'copo_request_rejected',
+              id: `copo_req_${req._id}`,
+              priority: 1,
+              title: 'CO-PO Request Rejected ❌',
+              text: `Your CO-PO edit request for ${courseCode} was rejected by Admin. ${req.adminNote ? `Admin Note: "${req.adminNote}"` : ''}`,
+              actionLabel: 'View Details',
+              actionTab: 'coMapping'
+            })
+          }
+        })
+      }
+
+      list.sort((x, y) => x.priority - y.priority)
+      return list
+    }
 
     // 1. Check Assessment Marks Completion
     const activeAssessments = marksSpreadsheetData.assessments || []
@@ -1134,7 +1548,7 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
     // Sort: lower priority number denotes higher importance
     list.sort((x, y) => x.priority - y.priority)
     return list
-  }, [marksSpreadsheetData, survey, surveyResponsesCount, offering, teacherRequests])
+  }, [marksSpreadsheetData, survey, surveyResponsesCount, offering, teacherRequests, labAssessmentConfig, labEvalCOs, labStudentMarks, students])
 
   const reminders = useMemo(() => {
     return allRemindersList.filter(r => !dismissedReminderIds.includes(r.id))
@@ -1150,6 +1564,9 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
         marksSpreadsheetData.metadata[reminder.actionAssessmentId],
         marksSpreadsheetData.students
       )
+    }
+    if (reminder.actionComponentKey) {
+      setSelectedLabOtherCompKey(reminder.actionComponentKey)
     }
   }
 
@@ -1300,6 +1717,37 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
       // 10. Unpack Teacher Requests
       if (copoReqResult.status === 'fulfilled') {
         setTeacherRequests(copoReqResult.value?.requests || [])
+      }
+
+      // 11b. For sessional courses: load Lab Assessment Config, Evaluation COs, and Marks (for Assessment Summary + Reminders)
+      const isSessionalCourse = currentOffering?.course?.courseType === 'sessional'
+      if (isSessionalCourse && offeringId) {
+        try {
+          const labCfgData = await apiService.getLabConfig(offeringId)
+          if (labCfgData?.config) setLabAssessmentConfig(labCfgData.config)
+        } catch (e) {
+          console.warn('Could not load lab config for sessional:', e.message)
+        }
+        try {
+          const evalRes = await apiService.getLabEvaluationCO(offeringId)
+          if (evalRes?.mappings) setLabEvalCOs(evalRes.mappings)
+        } catch (e) {
+          console.warn('Could not load lab evaluation COs for sessional:', e.message)
+        }
+        try {
+          const marksRes = await apiService.getLabMarks(offeringId)
+          if (marksRes?.marks) setLabStudentMarks(marksRes.marks)
+        } catch (e) {
+          console.warn('Could not load lab student marks for sessional:', e.message)
+        }
+        // 11c. Load per-student CO data for heatmap
+        try {
+          const coData = await apiService.getLabStudentCOData(offeringId)
+          if (coData?.studentCOs) setSessionalStudentCOs(coData.studentCOs)
+          if (coData?.studentPOs) setSessionalStudentPOs(coData.studentPOs)
+        } catch (e) {
+          console.warn('Could not load student CO data for sessional:', e.message)
+        }
       }
 
       // 11. Unpack Recent Activities
@@ -2616,14 +3064,143 @@ function EditorLoadingFallback() {
                       </div>
                     </div>
                     <span className="px-3 py-1 bg-slate-100 text-slate-800 border border-slate-200 text-xs font-medium rounded-lg shadow-xs">
-                      {assessments.length} Configured Modules
+                      {isSessional
+                        ? `${(labAssessmentConfig?.components || []).filter(c => c.isEnabled).length} Configured Modules`
+                        : `${assessments.length} Configured Modules`}
                     </span>
                   </div>
 
-                  {assessments.length === 0 ? (
-                    <p className="text-gray-500 text-sm py-6 text-center italic font-semibold">No assessments configured yet. Create one in the Assessments tab.</p>
+                  {isSessional ? (
+                    // ── Sessional / Lab Assessment Summary ──
+                    (() => {
+                      const enabledComponents = (labAssessmentConfig?.components || []).filter(c => c.isEnabled)
+                      if (enabledComponents.length === 0) {
+                        return (
+                          <p className="text-gray-500 text-sm py-6 text-center italic font-semibold">
+                            No lab components configured yet. Go to Lab Assessments tab to configure CPE, Lab Report, and other components.
+                          </p>
+                        )
+                      }
+                      const compLabels = { cpe: 'CPE', labReport: 'Lab Report', labFinal: 'Lab Final', midQuiz: 'Mid / Quiz', viva: 'Viva-Voce', attendance: 'Attendance', assignment: 'Assignment', project: 'Project' }
+
+                      // Helper to get formatted date
+                      const getComponentDateStr = (comp) => {
+                        if (['cpe', 'labReport'].includes(comp.key)) {
+                          // Find sessions for this component that have a date
+                          const sessions = (labEvalCOs || []).filter(e => e.componentKey === comp.key && e.date)
+                          if (sessions.length === 0) return '—'
+                          // Sort by evaluationNumber descending to get the last session
+                          sessions.sort((a, b) => (b.evaluationNumber || 0) - (a.evaluationNumber || 0))
+                          const last = sessions[0]
+                          const d = new Date(last.date)
+                          if (isNaN(d.getTime())) return `${last.date} (Last Session)`
+                          const formatted = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-')
+                          return `${formatted} (Last Session)`
+                        }
+                        // Single components: labFinal, midQuiz, viva, attendance, assignment, project
+                        const raw = comp.date || comp.createdAt
+                        if (raw) {
+                          const d = new Date(raw)
+                          if (!isNaN(d.getTime())) {
+                            return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-')
+                          }
+                          return raw
+                        }
+                        return '—'
+                      }
+
+                      // Helper to get active session count
+                      const getComponentSessions = (comp) => {
+                        if (['cpe', 'labReport'].includes(comp.key)) {
+                          const activeCount = (labEvalCOs || []).filter(e => e.componentKey === comp.key && e.isActive).length
+                          return activeCount
+                        }
+                        return 1
+                      }
+
+                      // Helper to determine status: Draft | Assigned | Evaluated | Ongoing
+                      const getComponentStatus = (comp) => {
+                        if (['cpe', 'labReport'].includes(comp.key)) {
+                          if (comp.isCompleted) {
+                            return { label: 'Evaluated', badge: 'bg-emerald-50 text-emerald-800 border-emerald-300' }
+                          }
+                          return { label: 'Ongoing', badge: 'bg-sky-50 text-sky-800 border-sky-300' }
+                        }
+
+                        // Single component status:
+                        // 1. Evaluated: if all enrolled students have marks recorded
+                        const hasStudents = (students || []).length > 0
+                        const isFullyEvaluated = hasStudents && (labStudentMarks || []).length >= students.length && students.every(st => {
+                          const sMarks = (labStudentMarks || []).find(m => String(m.student?._id || m.student) === String(st._id))
+                          if (!sMarks) return false
+                          const cs = (sMarks.componentScores || []).find(c => c.componentKey === comp.key)
+                          return cs && (cs.directScore !== null && cs.directScore !== undefined || cs.isAbsent)
+                        })
+
+                        if (isFullyEvaluated) {
+                          return { label: 'Evaluated', badge: 'bg-emerald-50 text-emerald-800 border-emerald-300' }
+                        }
+
+                        // 2. Assigned: if CO is mapped (or questions paper configured)
+                        if (comp.co && comp.co.trim()) {
+                          return { label: 'Assigned', badge: 'bg-blue-50 text-blue-800 border-blue-200' }
+                        }
+
+                        // 3. Draft: CO or template not set
+                        return { label: 'Draft', badge: 'bg-amber-50 text-amber-800 border-amber-200' }
+                      }
+
+                      return (
+                        <div className="overflow-x-auto border border-gray-200 rounded-xl shadow-2xs">
+                          <table className="w-full text-xs text-left border-collapse">
+                            <thead>
+                              <tr className="bg-emerald-50/80 text-emerald-900 font-semibold uppercase text-[11px] border-b border-emerald-200 tracking-wider">
+                                <th className="py-3 px-3.5">Component</th>
+                                <th className="py-3 px-3">Date</th>
+                                <th className="py-3 px-3 text-center">Max Marks</th>
+                                <th className="py-3 px-3 text-center">Sessions</th>
+                                <th className="py-3 px-3 text-center">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-150 text-gray-700 font-medium">
+                              {enabledComponents.map(comp => {
+                                const dateStr = getComponentDateStr(comp)
+                                const sessionsCount = getComponentSessions(comp)
+                                const statusInfo = getComponentStatus(comp)
+
+                                return (
+                                  <tr key={comp.key} className="hover:bg-emerald-50/30 transition-colors">
+                                    <td className="py-3 px-3.5 font-extrabold text-slate-900">{compLabels[comp.key] || comp.name}</td>
+                                    <td className="py-3 px-3 text-slate-600 font-semibold whitespace-nowrap">
+                                      {dateStr}
+                                    </td>
+                                    <td className="py-3 px-3 text-center">
+                                      <span className="inline-block px-2.5 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-200/80 font-black text-xs rounded-md">
+                                        {comp.maxMarks}
+                                      </span>
+                                    </td>
+                                    <td className="py-3 px-3 text-center font-extrabold text-slate-700">
+                                      {sessionsCount}
+                                    </td>
+                                    <td className="py-3 px-3 text-center">
+                                      <span className={`text-[11px] px-2.5 py-0.5 rounded-lg font-medium tracking-tight border shadow-2xs ${statusInfo.badge}`}>
+                                        {statusInfo.label}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                )
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )
+                    })()
                   ) : (
-                    <div className="overflow-x-auto border border-gray-200 rounded-xl shadow-2xs">
+                    // ── Theory Course Assessment Summary ──
+                    assessments.length === 0 ? (
+                      <p className="text-gray-500 text-sm py-6 text-center italic font-semibold">No assessments configured yet. Create one in the Assessments tab.</p>
+                    ) : (
+                      <div className="overflow-x-auto border border-gray-200 rounded-xl shadow-2xs">
                       <table className="w-full text-xs text-left border-collapse">
                         <thead>
                           <tr className="bg-slate-50/90 text-slate-700 font-semibold uppercase text-[11px] border-b border-gray-200 tracking-wider">
@@ -2723,12 +3300,13 @@ function EditorLoadingFallback() {
                           })}
                         </tbody>
                       </table>
-                    </div>
+                      </div>
+                    )
                   )}
 
                   {/* Status Explanation Legend */}
                   <div className="mt-4 pt-3.5 border-t border-gray-150 text-xs font-semibold">
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 w-full text-gray-500">
+                    <div className={'grid grid-cols-1 gap-3 w-full text-gray-500 ' + (isSessional ? 'md:grid-cols-4' : 'md:grid-cols-3')}>
                       <div className="flex items-start gap-2.5 bg-amber-50/40 p-2.5 rounded-xl border border-amber-200/60">
                         <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-md font-medium bg-amber-100 text-amber-900 border border-amber-300">
                           Draft
@@ -2746,6 +3324,17 @@ function EditorLoadingFallback() {
                           Templates and mappings are complete. Ready for evaluation, but marks entry is pending.
                         </span>
                       </div>
+
+                      {isSessional && (
+                        <div className="flex items-start gap-2.5 bg-sky-50/40 p-2.5 rounded-xl border border-sky-200/60">
+                          <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-md font-medium bg-sky-100 text-sky-900 border border-sky-300">
+                            Ongoing
+                          </span>
+                          <span className="leading-snug font-medium text-slate-700 text-[11px]">
+                            Multi-session evaluations active across the term until marked complete.
+                          </span>
+                        </div>
+                      )}
 
                       <div className="flex items-start gap-2.5 bg-emerald-50/40 p-2.5 rounded-xl border border-emerald-200/60">
                         <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-md font-medium bg-emerald-100 text-emerald-900 border border-emerald-300">
@@ -5185,7 +5774,7 @@ function EditorLoadingFallback() {
                 if (!hasCoInDb) return
               }
               Object.keys(coMapping[coCode] || {}).forEach((poCode) => {
-                if (coMapping[coCode][poCode] === 1) {
+                if (coMapping[coCode][poCode] === 1 || coMapping[coCode][poCode] === '1') {
                   mappedPoKeysForAttainment.add(poCode)
                 }
               })
@@ -5517,6 +6106,15 @@ function EditorLoadingFallback() {
                   const activeStudents = (activeSpreadsheetData.students || []).map(s => ({ id: s.id, name: s.name, _id: s._id, section: s.section }))
                   const activeAssessmentsList = activeSpreadsheetData.assessments || assessments
 
+                  const isSessionalCourse = offering?.course?.courseType === 'sessional'
+
+                  // For sessional courses — provide empty structured assessments to avoid crashes
+                  const sessionalStructuredAssessments = {
+                    cts: [], midTerm: [], final: [], assignments: [],
+                    attendance: null, performance: null, presentation: null,
+                    participation: null, projectReport: null
+                  }
+
                   const cts = activeAssessmentsList.filter(a => a.type === 'cts')
                   const midTerm = activeAssessmentsList.filter(a => a.type === 'midTerm')
                   const final = activeAssessmentsList.filter(a => a.type === 'final')
@@ -5539,7 +6137,7 @@ function EditorLoadingFallback() {
                     projectReport
                   }
 
-                  if (!activeSpreadsheetData.marks) {
+                  if (!isSessionalCourse && !activeSpreadsheetData.marks) {
                     return (
                       <div className="flex flex-col items-center justify-center py-12">
                         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
@@ -5557,10 +6155,10 @@ function EditorLoadingFallback() {
 
                   return (
                     <ComprehensiveReports
-                      key={`comp-reports-${activeTab}-${reportScope}`}
-                      students={activeStudents}
-                      marks={activeSpreadsheetData.marks || {}}
-                      assessments={structuredAssessments}
+                      key={`comp-reports-${activeTab}-${reportScope}-${reportsDataVersion}`}
+                      students={isSessionalCourse ? students : activeStudents}
+                      marks={isSessionalCourse ? {} : (activeSpreadsheetData.marks || {})}
+                      assessments={isSessionalCourse ? sessionalStructuredAssessments : structuredAssessments}
                       coMapping={coMapping}
                       courseInfo={{
                         ...offering.course,
@@ -5576,12 +6174,20 @@ function EditorLoadingFallback() {
                       targetPassMarks={attainmentData.kpiConfig?.targetPassMarks}
                       kpiCO={attainmentData.kpiConfig?.kpiCO}
                       kpiPO={attainmentData.kpiConfig?.kpiPO}
-                      metadataMap={activeSpreadsheetData.metadata || {}}
+                      metadataMap={isSessionalCourse ? {} : (activeSpreadsheetData.metadata || {})}
                       dbCourseOutcomes={dbCourseOutcomes}
                       dbProgramOutcomes={dbProgramOutcomes}
                       reportScope={reportScope}
                       onReportScopeChange={setReportScope}
                       hasMultipleSections={hasMultipleSections}
+                      isSessional={isSessionalCourse}
+                      preComputedCOAttainments={isSessionalCourse ? attainmentData.coAttainments : null}
+                      preComputedPOAttainments={isSessionalCourse ? attainmentData.poAttainments : null}
+                      labConfig={isSessionalCourse ? labAssessmentConfig : null}
+                      labEvalCOs={isSessionalCourse ? labEvalCOs : []}
+                      sessionalStudentCOs={isSessionalCourse ? sessionalStudentCOs : null}
+                      sessionalStudentPOs={isSessionalCourse ? sessionalStudentPOs : null}
+                      labStudentMarks={isSessionalCourse ? labStudentMarks : []}
                     />
                   )
                 })()}
@@ -5615,7 +6221,13 @@ function EditorLoadingFallback() {
                 <p className="text-gray-500 font-semibold">Loading Lab Assessments...</p>
               </div>
             }>
-              <LabAssessmentSetup offering={offering} students={students} dbCourseOutcomes={dbCourseOutcomes} onOpenQuestionPaper={handleOpenQuestionPaper} />
+              <LabAssessmentSetup
+                offering={offering}
+                students={students}
+                dbCourseOutcomes={dbCourseOutcomes}
+                onOpenQuestionPaper={handleOpenQuestionPaper}
+                onConfigSaved={refreshDashboardData}
+              />
             </Suspense>
           )}
 
@@ -5626,7 +6238,11 @@ function EditorLoadingFallback() {
                 <p className="text-gray-500 font-semibold">Loading CPE Marks...</p>
               </div>
             }>
-              <LabCPEEntry offering={offering} students={students} />
+              <LabCPEEntry
+                offering={offering}
+                students={students}
+                onMarksSaved={refreshDashboardData}
+              />
             </Suspense>
           )}
 
@@ -5637,7 +6253,11 @@ function EditorLoadingFallback() {
                 <p className="text-gray-500 font-semibold">Loading Lab Report...</p>
               </div>
             }>
-              <LabReportEntry offering={offering} students={students} />
+              <LabReportEntry
+                offering={offering}
+                students={students}
+                onMarksSaved={refreshDashboardData}
+              />
             </Suspense>
           )}
 
@@ -5648,7 +6268,12 @@ function EditorLoadingFallback() {
                 <p className="text-gray-500 font-semibold">Loading Component Marks...</p>
               </div>
             }>
-              <LabOtherMarksEntry offering={offering} students={students} />
+              <LabOtherMarksEntry
+                offering={offering}
+                students={students}
+                initialComponentKey={selectedLabOtherCompKey}
+                onMarksSaved={refreshDashboardData}
+              />
             </Suspense>
           )}
 

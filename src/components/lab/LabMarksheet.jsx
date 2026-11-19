@@ -179,19 +179,12 @@ export default function LabMarksheet({ offering }) {
                 Student Info
               </th>
 
-              {enabledComponents.map(comp => (
-                <th
-                  key={comp.key}
-                  className="px-3 py-2.5 border border-emerald-950 bg-emerald-800/95 text-center font-bold min-w-[95px]"
-                >
-                  <div className="font-bold text-xs uppercase tracking-tight leading-tight whitespace-nowrap">
-                    {COMPONENT_LABELS[comp.key] || comp.name}
-                  </div>
-                  <div className="text-[10px] font-semibold text-emerald-200 leading-tight mt-0.5 whitespace-nowrap">
-                    ({comp.maxMarks} Marks)
-                  </div>
-                </th>
-              ))}
+              <th
+                colSpan={enabledComponents.length}
+                className="px-3 py-3 border border-emerald-950 bg-emerald-800/95 text-center font-bold tracking-wider"
+              >
+                Course Assessment Components ({enabledComponents.reduce((acc, c) => acc + (c.maxMarks || 0), 0)} Marks)
+              </th>
 
               <th
                 colSpan={3}
@@ -218,7 +211,12 @@ export default function LabMarksheet({ offering }) {
                   <div className="text-xs font-bold text-green-950 tracking-tight whitespace-nowrap">
                     {COMPONENT_LABELS[comp.key] || comp.name}
                   </div>
-                  <div className="text-[9px] font-normal text-gray-500 whitespace-nowrap">
+                  {comp.co && (
+                    <div className="text-[10px] font-semibold text-green-700 leading-tight">
+                      ({comp.co})
+                    </div>
+                  )}
+                  <div className="text-[9px] font-semibold text-gray-500 whitespace-nowrap mt-0.5">
                     Max: {comp.maxMarks}
                   </div>
                 </th>

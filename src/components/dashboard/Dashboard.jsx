@@ -18,6 +18,23 @@ export default function Dashboard({ onSelectOffering }) {
   const [selectedPoRecOffering, setSelectedPoRecOffering] = useState(null)
   const [showBatchSelectModal, setShowBatchSelectModal] = useState(false)
  
+  // Helper to reset filters back to active/current semester
+  const resetFilters = () => {
+    setSemesterFilter('current')
+    setSelectedTerm('ALL')
+    setSelectedYear('ALL')
+  }
+
+  // Automatically reset filters to 'current' whenever category changes or when entering/exiting
+  useEffect(() => {
+    resetFilters()
+  }, [selectedCategory])
+
+  const handleSelectOffering = (offering) => {
+    resetFilters()
+    onSelectOffering(offering)
+  }
+
   useEffect(() => {
     fetchInitialData()
   }, [])
@@ -270,6 +287,7 @@ export default function Dashboard({ onSelectOffering }) {
     setSelectedPoRecOffering(null);
     setShowBatchSelectModal(false);
     setSelectedCourseGroup(null);
+    resetFilters();
     const url = new URL(window.location.href);
     url.searchParams.delete("course");
     url.searchParams.delete("batch");
@@ -559,7 +577,7 @@ export default function Dashboard({ onSelectOffering }) {
                 {selectedCourseGroup.sections.map((offering) => (
                   <div
                     key={offering._id}
-                    onClick={() => onSelectOffering(offering)}
+                    onClick={() => handleSelectOffering(offering)}
                     onMouseEnter={() => {
                       import('../marks/QuestionPaperEditor').catch(() => {})
                     }}
@@ -647,7 +665,10 @@ export default function Dashboard({ onSelectOffering }) {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {/* Theory Courses Card */}
                 <div
-                  onClick={() => setSelectedCategory('theory')}
+                  onClick={() => {
+                    resetFilters()
+                    setSelectedCategory('theory')
+                  }}
                   className="bg-white hover:bg-gradient-to-br hover:from-white hover:to-green-50/20 p-6 md:p-7 rounded-2xl shadow-md hover:shadow-xl border border-gray-200/60 hover:border-green-300 transition-all duration-300 cursor-pointer group flex flex-col justify-between"
                 >
                   <div className="space-y-4">
@@ -691,7 +712,10 @@ export default function Dashboard({ onSelectOffering }) {
 
                 {/* Sessional (Lab) Courses Card */}
                 <div
-                  onClick={() => setSelectedCategory('sessional')}
+                  onClick={() => {
+                    resetFilters()
+                    setSelectedCategory('sessional')
+                  }}
                   className="bg-white hover:bg-gradient-to-br hover:from-white hover:to-blue-50/20 p-6 md:p-7 rounded-2xl shadow-md hover:shadow-xl border border-gray-200/60 hover:border-blue-300 transition-all duration-300 cursor-pointer group flex flex-col justify-between"
                 >
                   <div className="space-y-4">
@@ -745,6 +769,7 @@ export default function Dashboard({ onSelectOffering }) {
                 onClick={() => {
                   setSelectedCategory(null)
                   setSelectedCourseGroup(null)
+                  resetFilters()
                 }}
                 className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-green-50 text-gray-700 hover:text-green-800 rounded-xl border border-gray-200 hover:border-green-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
               >

@@ -182,7 +182,16 @@ const ComprehensiveReports = ({
   reportScope = 'section',
   onReportScopeChange = null,
   hasMultipleSections = false,
+  isSessional = false,
+  preComputedCOAttainments = null,
+  preComputedPOAttainments = null,
+  labConfig = null,
+  labEvalCOs = [],
+  sessionalStudentCOs = null,
+  sessionalStudentPOs = null,
+  labStudentMarks = [],
 }) => {
+  const [internalLabEvalCOs, setInternalLabEvalCOs] = useState([])
   const [selectedStudentId, setSelectedStudentId] = useState('')
   const [selectedCompareStudents, setSelectedCompareStudents] = useState([])
   const [viewMode, setViewMode] = useState(initialViewMode)
@@ -201,6 +210,19 @@ const ComprehensiveReports = ({
     }, 70)
     return () => clearTimeout(timer)
   }, [viewMode])
+
+  React.useEffect(() => {
+    if (isSessional && (!labEvalCOs || labEvalCOs.length === 0)) {
+      const offId = courseInfo?._id || courseInfo?.offeringId
+      if (offId) {
+        apiService.getLabEvaluationCO(offId)
+          .then(res => {
+            if (res?.mappings) setInternalLabEvalCOs(res.mappings)
+          })
+          .catch(e => console.warn('Could not fetch lab evaluation COs:', e))
+      }
+    }
+  }, [isSessional, labEvalCOs, courseInfo])
 
   React.useEffect(() => {
     async function loadDescriptions() {
@@ -261,7 +283,7 @@ const ComprehensiveReports = ({
   }
 
   // Safety check
-  if (!assessments || !coMapping || students.length === 0) {
+  if (!isSessional && (!assessments || !coMapping || students.length === 0)) {
     return (
       <div className="max-w-4xl mx-auto">
         <div className="bg-white/80 backdrop-blur-lg rounded-2xl shadow-xl p-8 text-center border-2 border-red-200">
@@ -279,8 +301,113 @@ const ComprehensiveReports = ({
       </div>
     )
   }
+  if (isSessional && (!preComputedCOAttainments || preComputedCOAttainments.length === 0)) {
+    return (
+      <div className="max-w-4xl mx-auto">
+        <div className="bg-white rounded-2xl shadow-xl p-8 text-center border border-gray-200">
+          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-emerald-600 mx-auto mb-4"></div>
+          <p className="text-gray-600 font-semibold">Loading lab assessment data...</p>
+          <p className="text-xs text-gray-400 mt-2">Please ensure lab assessments are configured, COs are mapped, and marks are entered.</p>
+        </div>
+      </div>
+    )
+  }
 
   const calculations = useMemo(() => {
+    if (isSessional && preComputedCOAttainments) {
+      const coAttainment = {}
+      for (let i = 1; i <= 12; i++) {
+        coAttainment[`CO${i}`] = {
+          passPercentage: 0,
+          passMarksPercentage: 0,
+          kpiPercentage: 0,
+          attained: false,
+          passCount: 0,
+          kpiCount: 0,
+          studentsAbovePass: [],
+          studentsBelowPass: [],
+        }
+      }
+      ;(preComputedCOAttainments || []).forEach(c => {
+        const coKey = (c.co || '').replace(/\s+/g, '').toUpperCase()
+        if (coKey) {
+          const passMarksPct = Number(c.passMarksPercentage) || 0
+          const kpiPct = Number(c.kpiPercentage) || 0
+          coAttainment[coKey] = {
+            passPercentage: passMarksPct,
+            passMarksPercentage: passMarksPct,
+            kpiPercentage: kpiPct,
+            attained: Boolean(c.attained),
+            passCount: 0,
+            kpiCount: 0,
+            studentsAbovePass: [],
+            studentsBelowPass: [],
+          }
+        }
+      })
+
+      const poAttainment = {}
+      for (let i = 1; i <= 12; i++) {
+        poAttainment[`PO${i}`] = {
+          passPercentage: 0,
+          passMarksPercentage: 0,
+          kpiPercentage: 0,
+          attained: false,
+        }
+      }
+      ;(preComputedPOAttainments || []).forEach(p => {
+        const poKey = (p.po || '').replace(/\s+/g, '').toUpperCase()
+        if (poKey) {
+          const passMarksPct = Number(p.passMarksPercentage) || 0
+          const kpiPct = Number(p.kpiPercentage) || 0
+          poAttainment[poKey] = {
+            passPercentage: passMarksPct,
+            passMarksPercentage: passMarksPct,
+            kpiPercentage: kpiPct,
+            attained: Boolean(p.attained),
+          }
+        }
+      })
+
+      const studentCOs = {}
+      const studentPOs = {}
+      ;(students || []).forEach(s => {
+        const sid = s.id || s._id
+        const mongoId = s._id?.toString()
+        const roll = s.id || s.studentId
+        if (sid) {
+          const sCO = (sessionalStudentCOs && (sessionalStudentCOs[sid] || (roll && sessionalStudentCOs[roll]) || (mongoId && sessionalStudentCOs[mongoId]))) || null
+          const resolvedCO = sCO || {}
+          if (!sCO) {
+            for (let i = 1; i <= 12; i++) resolvedCO[`CO${i}`] = 0
+          }
+          studentCOs[sid] = resolvedCO
+          if (roll) studentCOs[roll] = resolvedCO
+          if (mongoId) studentCOs[mongoId] = resolvedCO
+
+          const sPO = (sessionalStudentPOs && (sessionalStudentPOs[sid] || (roll && sessionalStudentPOs[roll]) || (mongoId && sessionalStudentPOs[mongoId]))) || null
+          const resolvedPO = sPO || {}
+          if (!sPO) {
+            for (let i = 1; i <= 12; i++) resolvedPO[`PO${i}`] = 0
+          }
+          studentPOs[sid] = resolvedPO
+          if (roll) studentPOs[roll] = resolvedPO
+          if (mongoId) studentPOs[mongoId] = resolvedPO
+        }
+      })
+
+      return {
+        coAttainment,
+        coAttainments: coAttainment,
+        poAttainment,
+        poAttainments: poAttainment,
+        studentCOs,
+        studentPOs,
+        targetPassMarks,
+        kpiCO,
+        kpiPO,
+      }
+    }
     const res = calculateAllAttainments(
       students,
       marks,
@@ -291,14 +418,59 @@ const ComprehensiveReports = ({
       kpiPO,
       metadataMap
     )
-    console.log("DEBUG Calculations Input:", { students, marks, assessments, targetPassMarks, kpiCO, kpiPO, metadataMap });
-    console.log("DEBUG Calculations Result:", res);
     return res;
-  }, [students, marks, assessments, coMapping, targetPassMarks, kpiCO, kpiPO, metadataMap])
+  }, [isSessional, preComputedCOAttainments, preComputedPOAttainments, students, marks, assessments, coMapping, targetPassMarks, kpiCO, kpiPO, metadataMap, sessionalStudentCOs, sessionalStudentPOs])
 
   const coMarkAllocations = useMemo(() => {
+    if (isSessional && labConfig) {
+      const allocations = {}
+      for (let i = 1; i <= 12; i++) allocations[`CO${i}`] = 0
+      const enabledComps = (labConfig.components || []).filter(c => c.isEnabled)
+      const effectiveEvalCOs = (labEvalCOs && labEvalCOs.length > 0) ? labEvalCOs : internalLabEvalCOs
+
+      enabledComps.forEach(comp => {
+        const compMarks = parseFloat(comp.maxMarks) || 0
+        if (compMarks <= 0) return
+
+        if (['cpe', 'labReport'].includes(comp.key)) {
+          // Multi-eval component: check active evaluation sessions with a CO
+          const activeSessions = (effectiveEvalCOs || []).filter(e => e.componentKey === comp.key && e.isActive && e.co)
+          if (activeSessions.length > 0) {
+            const marksPerSession = compMarks / activeSessions.length
+            activeSessions.forEach(s => {
+              const normCo = s.co.replace(/\s+/g, '').toUpperCase()
+              if (normCo.startsWith('CO')) {
+                allocations[normCo] = (allocations[normCo] || 0) + marksPerSession
+              }
+            })
+          } else {
+            // Fallback: if no active sessions with CO, use component-level Probable CO (or any session's CO)
+            const fallbackCo = comp.co || (effectiveEvalCOs || []).find(e => e.componentKey === comp.key && e.co)?.co
+            if (fallbackCo) {
+              const normCo = fallbackCo.replace(/\s+/g, '').toUpperCase()
+              if (normCo.startsWith('CO')) {
+                allocations[normCo] = (allocations[normCo] || 0) + compMarks
+              }
+            }
+          }
+        } else {
+          // Single component: labFinal, midQuiz, viva, attendance, assignment, project
+          if (comp.co) {
+            const normCo = comp.co.replace(/\s+/g, '').toUpperCase()
+            if (normCo.startsWith('CO')) {
+              allocations[normCo] = (allocations[normCo] || 0) + compMarks
+            }
+          }
+        }
+      })
+      // Clean rounding to integers or 1 decimal place
+      Object.keys(allocations).forEach(k => {
+        allocations[k] = Math.round(allocations[k] * 10) / 10
+      })
+      return allocations
+    }
     return getCOMarkAllocations(assessments, metadataMap)
-  }, [assessments, metadataMap])
+  }, [assessments, metadataMap, isSessional, labConfig, labEvalCOs, internalLabEvalCOs])
 
   // Get active COs and POs based on current markings
   const activeCOs = useMemo(() => {
@@ -420,13 +592,14 @@ const ComprehensiveReports = ({
 
   // Total Max Marks of the Course (Standard syllabus total: 300 for 3-credits, 200 for 2-credits; Extra CT does not inflate syllabus total)
   const totalMaxMarks = useMemo(() => {
+    if (isSessional) return 100  // Lab total is always 100
     const credits = parseFloat(courseInfo?.creditHours || courseInfo?.numCredits) || 3
     const standardCourseMax = Math.round(credits * 100)
     const stdSum = allAssessments
       .filter(a => !(a.type === 'cts' && isExtraCT(a)))
       .reduce((sum, a) => sum + (parseFloat(a.maxMarks) || 0), 0)
     return stdSum > 0 ? stdSum : standardCourseMax
-  }, [allAssessments, courseInfo])
+  }, [isSessional, allAssessments, courseInfo])
 
   // Fetch individual student obtained mark helper
   const getStudentAssessmentMark = (student, assessment) => {
@@ -450,6 +623,22 @@ const ComprehensiveReports = ({
 
   // Calculate sum of marks obtained per student (Taking best mark between standard CT and its extra CT replacement)
   const studentTotalMarks = useMemo(() => {
+    if (isSessional) {
+      // For sessional courses, use the totalMark from labStudentMarks
+      const totals = {}
+      students.forEach(s => {
+        const sid = s.id || s._id?.toString() || s.studentId
+        const mongoId = s._id?.toString()
+        // Try to find the lab marks doc for this student
+        const labDoc = (labStudentMarks || []).find(m => {
+          const docStudentId = m.student?.studentId || m.student?._id?.toString() || m.student?.toString()
+          const docMongoId = m.student?._id?.toString()
+          return docStudentId === sid || docMongoId === mongoId || docStudentId === mongoId || docMongoId === sid
+        })
+        totals[s.id] = labDoc ? (Number(labDoc.totalMark) || 0) : 0
+      })
+      return totals
+    }
     const credits = parseFloat(courseInfo?.creditHours || courseInfo?.numCredits) || 3
     const standardCTCount = Math.max(1, Math.floor(credits))
     const ctAsmts = allAssessments.filter(a => a.type === 'cts')
@@ -476,7 +665,7 @@ const ComprehensiveReports = ({
       totals[student.id] = obtained
     })
     return totals
-  }, [students, allAssessments, marks, courseInfo])
+  }, [isSessional, students, labStudentMarks, allAssessments, marks, courseInfo])
 
   // Calculate Student Ranks
   const studentRanks = useMemo(() => {
@@ -562,6 +751,14 @@ const ComprehensiveReports = ({
 
   // Assessment contribution weighting
   const assessmentContributionData = useMemo(() => {
+    if (isSessional && labConfig) {
+      return (labConfig.components || [])
+        .filter(c => c.isEnabled && parseFloat(c.maxMarks) > 0)
+        .map(c => ({
+          name: c.name || c.key,
+          value: parseFloat(c.maxMarks) || 0
+        }))
+    }
     const totals = {
       'Class Tests': 0,
       'Mid Term': 0,
@@ -580,7 +777,7 @@ const ComprehensiveReports = ({
     return Object.keys(totals)
       .map((key) => ({ name: key, value: totals[key] }))
       .filter((d) => d.value > 0)
-  }, [allAssessments])
+  }, [allAssessments, isSessional, labConfig])
 
   // Top 3 student results
   const topPerformers = useMemo(() => {
@@ -661,6 +858,69 @@ const ComprehensiveReports = ({
     })
   }, [allAssessments, students, marks])
 
+  // Sessional-specific: compute per-component stats from labStudentMarks
+  const sessionalAssessmentStats = useMemo(() => {
+    if (!isSessional || !labStudentMarks || !labConfig) return []
+
+    return (labConfig.components || [])
+      .filter(c => c.isEnabled && parseFloat(c.maxMarks) > 0)
+      .map(comp => {
+        const compMax = parseFloat(comp.maxMarks) || 0
+        const isMulti = ['cpe', 'labReport'].includes(comp.key)
+        const scores = []
+
+        ;(labStudentMarks || []).forEach(m => {
+          const cs = (m.componentScores || []).find(s => s.componentKey === comp.key)
+          if (!cs) {
+            scores.push(0)
+            return
+          }
+          if (isMulti) {
+            const evals = cs.evaluationScores || []
+            if (evals.length > 0) {
+              const sum = evals.reduce((acc, ev) => acc + (Number(ev.totalScore) || 0), 0)
+              const avgScore = sum / evals.length
+              scores.push(Math.min(compMax, Math.round(avgScore * 10) / 10))
+            } else {
+              scores.push(0)
+            }
+          } else {
+            const sc = cs.directScore !== null && cs.directScore !== undefined ? Number(cs.directScore) : 0
+            scores.push(Math.min(compMax, sc))
+          }
+        })
+
+        const avg = scores.length > 0 ? scores.reduce((s, v) => s + v, 0) / scores.length : 0
+        const highest = scores.length > 0 ? Math.max(...scores) : 0
+        const lowest = scores.length > 0 ? Math.min(...scores) : 0
+
+        const highestScorersList = []
+        const lowestScorersList = []
+        ;(labStudentMarks || []).forEach((m, idx) => {
+          const sid = m.student?.studentId || m.student?._id?.toString()
+          const studentObj = students.find(s => s.id === sid || s.studentId === sid || s._id === m.student?._id)
+          const studentName = m.student?.name || studentObj?.name || 'Student'
+          const sScore = scores[idx] !== undefined ? scores[idx] : 0
+          if (scores.length > 0 && sScore === highest) highestScorersList.push(studentName)
+          if (scores.length > 0 && sScore === lowest) lowestScorersList.push(studentName)
+        })
+
+        const highestScorers = formatScorerNames(Array.from(new Set(highestScorersList)), comp.name || comp.key, true)
+        const lowestScorers = formatScorerNames(Array.from(new Set(lowestScorersList)), comp.name || comp.key, false)
+
+        return {
+          id: comp.key,
+          name: comp.name || comp.key,
+          maxMarks: compMax,
+          average: Math.round(avg * 100) / 100,
+          highest,
+          lowest,
+          highestScorers,
+          lowestScorers,
+        }
+      })
+  }, [isSessional, labStudentMarks, labConfig, students])
+
   const totalStats = useMemo(() => {
     const totalsList = Object.values(studentTotalMarks)
     const count = totalsList.length
@@ -720,7 +980,71 @@ const ComprehensiveReports = ({
     }))
   }, [students, studentTotalMarks, totalMaxMarks])
 
+  // Sessional marksheet columns: build active multi-eval sessions and single components
+  const sessionalMarksheetColumns = useMemo(() => {
+    if (!isSessional || !labConfig) return []
+    const cols = []
+    const enabledComps = (labConfig.components || []).filter(c => c.isEnabled && parseFloat(c.maxMarks) > 0)
+    const effectiveEvalCOs = (labEvalCOs && labEvalCOs.length > 0) ? labEvalCOs : internalLabEvalCOs
+
+    enabledComps.forEach(comp => {
+      const isMulti = ['cpe', 'labReport'].includes(comp.key)
+      if (isMulti) {
+        const activeSessions = (effectiveEvalCOs || []).filter(e => e.componentKey === comp.key && e.isActive !== false)
+        const parentName = comp.key === 'cpe' ? `CPE (${comp.maxMarks})` : `Lab Report (${comp.maxMarks})`
+        const evalMax = parseFloat(comp.maxMarks) || (comp.key === 'cpe' ? 20 : 10)
+
+        const sessionsToUse = activeSessions.length > 0
+          ? activeSessions
+          : Array.from({ length: comp.numEvaluations || 2 }, (_, i) => ({
+              evaluationNumber: i + 1,
+              co: comp.co || 'CO1'
+            }))
+
+        sessionsToUse.forEach(s => {
+          const evalNum = s.evaluationNumber
+          const label = comp.key === 'cpe' ? `Eval ${evalNum}` : `Report ${evalNum}`
+          cols.push({
+            id: `lab_${comp.key}_${evalNum}`,
+            name: label,
+            label: label,
+            parent: parentName,
+            isSessional: true,
+            isMulti: true,
+            componentKey: comp.key,
+            evalNum: evalNum,
+            co: s.co || comp.co || '-',
+            rawCO: s.co || comp.co || '-',
+            maxMarks: evalMax,
+            componentMaxMarks: parseFloat(comp.maxMarks) || 20,
+            activeSessionCount: sessionsToUse.length
+          })
+        })
+      } else {
+        const compMax = parseFloat(comp.maxMarks) || 0
+        const displayName = comp.name || comp.key
+        cols.push({
+          id: `lab_${comp.key}`,
+          name: displayName,
+          label: displayName,
+          parent: `${displayName} (${compMax})`,
+          isSessional: true,
+          isMulti: false,
+          componentKey: comp.key,
+          co: comp.co || '-',
+          rawCO: comp.co || '-',
+          maxMarks: compMax,
+          componentMaxMarks: compMax
+        })
+      }
+    })
+    return cols
+  }, [isSessional, labConfig, labEvalCOs, internalLabEvalCOs])
+
   const marksheetColumns = useMemo(() => {
+    if (isSessional) {
+      return sessionalMarksheetColumns
+    }
     const cols = []
 
     // CTs
@@ -838,7 +1162,34 @@ const ComprehensiveReports = ({
     })
 
     return cols
-  }, [allAssessments, metadataMap, courseInfo])
+  }, [isSessional, sessionalMarksheetColumns, allAssessments, metadataMap, courseInfo])
+
+  const sessionalParentHeaderGroups = useMemo(() => {
+    if (!isSessional) return []
+    const groups = []
+    const seen = new Set()
+    const colorClasses = [
+      'bg-green-50 text-green-800',
+      'bg-teal-50 text-teal-800',
+      'bg-indigo-50 text-indigo-800',
+      'bg-purple-50 text-purple-800',
+      'bg-blue-50 text-blue-800',
+      'bg-yellow-50 text-yellow-800',
+      'bg-emerald-50 text-emerald-800'
+    ]
+    marksheetColumns.forEach(col => {
+      if (!seen.has(col.parent)) {
+        seen.add(col.parent)
+        const count = marksheetColumns.filter(c => c.parent === col.parent).length
+        groups.push({
+          label: col.parent,
+          colSpan: count,
+          className: colorClasses[groups.length % colorClasses.length]
+        })
+      }
+    })
+    return groups
+  }, [isSessional, marksheetColumns])
 
   const parentHeaders = useMemo(() => {
     const groups = {
@@ -856,6 +1207,29 @@ const ComprehensiveReports = ({
   }, [marksheetColumns])
 
   const getMarksheetColumnMark = (student, col) => {
+    if (isSessional || col?.isSessional) {
+      const sid = student.id || student._id?.toString() || student.studentId
+      const mongoId = student._id?.toString()
+      const labDoc = (labStudentMarks || []).find(m => {
+        const docStudentId = m.student?.studentId || m.student?._id?.toString() || m.student?.toString()
+        const docMongoId = m.student?._id?.toString()
+        return docStudentId === sid || docMongoId === mongoId || docStudentId === mongoId || docMongoId === sid
+      })
+      if (!labDoc) return 0
+
+      const cs = (labDoc.componentScores || []).find(s => s.componentKey === col.componentKey)
+      if (!cs) return 0
+
+      if (col.isMulti) {
+        const ev = (cs.evaluationScores || []).find(e => e.evaluationNumber === col.evalNum)
+        if (!ev || ev.isAbsent) return 0
+        return Number(ev.totalScore) || 0
+      } else {
+        if (cs.isAbsent) return 0
+        return cs.directScore !== null && cs.directScore !== undefined ? Number(cs.directScore) : 0
+      }
+    }
+
     if (col.isBestCTTotal) {
       let bestSum = 0
       const cts = allAssessments.filter(a => a.type === 'cts')
@@ -3125,7 +3499,7 @@ const ComprehensiveReports = ({
                           </div>
                           <div className="bg-purple-50/50 border border-purple-100 p-2.5 rounded-xl text-center">
                             <p className="text-[10px] font-bold text-purple-600 uppercase tracking-tight">Assessments</p>
-                            <p className="text-sm font-black text-purple-800 mt-0.5">{allAssessments.length}</p>
+                            <p className="text-sm font-black text-purple-800 mt-0.5">{isSessional ? marksheetColumns.length : allAssessments.length}</p>
                           </div>
                           <div className={`p-2.5 rounded-xl text-center border ${passStatus === 'Pass' ? 'bg-green-100/50 border-green-200 text-green-800' : 'bg-red-50 border-red-200 text-red-800'}`}>
                             <p className="text-[10px] font-bold uppercase tracking-tight">Pass Status</p>
@@ -3149,17 +3523,31 @@ const ComprehensiveReports = ({
                           <thead>
                             <tr className="bg-gray-100 text-gray-700 font-bold">
                               <th rowSpan="2" className="px-3 py-2 border-b border-r border-gray-200 align-middle">Assessment</th>
-                              {parentHeaders['CT'] > 0 && (
-                                <th colSpan={parentHeaders['CT']} className="px-2 py-1.5 border-b border-r border-gray-200 bg-green-50 text-green-800 text-center">CT</th>
-                              )}
-                              {parentHeaders['Others'] > 0 && (
-                                <th colSpan={parentHeaders['Others']} className="px-2 py-1.5 border-b border-r border-gray-200 bg-blue-50 text-blue-800 text-center">Others</th>
-                              )}
-                              {parentHeaders['Mid Term'] > 0 && (
-                                <th colSpan={parentHeaders['Mid Term']} className="px-2 py-1.5 border-b border-r border-gray-200 bg-yellow-50 text-yellow-800 text-center">Mid Term ({midTermMax})</th>
-                              )}
-                              {parentHeaders['Term Final'] > 0 && (
-                                <th colSpan={parentHeaders['Term Final']} className="px-2 py-1.5 border-b border-r border-gray-200 bg-purple-50 text-purple-800 text-center">Term Final ({termFinalMax})</th>
+                              {isSessional ? (
+                                sessionalParentHeaderGroups.map((grp, i) => (
+                                  <th
+                                    key={i}
+                                    colSpan={grp.colSpan}
+                                    className={`px-2 py-1.5 border-b border-r border-gray-200 text-center ${grp.className}`}
+                                  >
+                                    {grp.label}
+                                  </th>
+                                ))
+                              ) : (
+                                <>
+                                  {parentHeaders['CT'] > 0 && (
+                                    <th colSpan={parentHeaders['CT']} className="px-2 py-1.5 border-b border-r border-gray-200 bg-green-50 text-green-800 text-center">CT</th>
+                                  )}
+                                  {parentHeaders['Others'] > 0 && (
+                                    <th colSpan={parentHeaders['Others']} className="px-2 py-1.5 border-b border-r border-gray-200 bg-blue-50 text-blue-800 text-center">Others</th>
+                                  )}
+                                  {parentHeaders['Mid Term'] > 0 && (
+                                    <th colSpan={parentHeaders['Mid Term']} className="px-2 py-1.5 border-b border-r border-gray-200 bg-yellow-50 text-yellow-800 text-center">Mid Term ({midTermMax})</th>
+                                  )}
+                                  {parentHeaders['Term Final'] > 0 && (
+                                    <th colSpan={parentHeaders['Term Final']} className="px-2 py-1.5 border-b border-r border-gray-200 bg-purple-50 text-purple-800 text-center">Term Final ({termFinalMax})</th>
+                                  )}
+                                </>
                               )}
                               <th rowSpan="2" className="px-3 py-2 border-b border-gray-200 bg-green-100 text-green-900 text-center align-middle">Total</th>
                             </tr>
@@ -3334,16 +3722,47 @@ const ComprehensiveReports = ({
                 const student = students.find((s) => s.id === selectedStudentId)
                 if (!student) return null
 
+                const getStudentCOObtained = (targetCo) => {
+                  let coObtained = 0
+                  marksheetColumns.forEach((col) => {
+                    if ((col.co || '').replace(/\s+/g, '').toUpperCase() === targetCo) {
+                      const colMark = getMarksheetColumnMark(student, col)
+                      if (isSessional && col.isMulti) {
+                        const weight = col.componentMaxMarks / (col.activeSessionCount || 1)
+                        coObtained += (colMark / (col.maxMarks || 1)) * weight
+                      } else {
+                        coObtained += colMark
+                      }
+                    }
+                  })
+                  return coObtained
+                }
+
+                const studentPOData = calculations.studentPOs[selectedStudentId] || 
+                  (student?._id && calculations.studentPOs[student._id.toString()]) ||
+                  (sessionalStudentPOs && sessionalStudentPOs[selectedStudentId]) ||
+                  (student?._id && sessionalStudentPOs && sessionalStudentPOs[student._id.toString()]) || {}
+
+                const getStudentPOPercentage = (po) => {
+                  const direct = studentPOData[po]
+                  if (direct !== undefined && direct !== null && direct > 0) return direct
+                  let maxCO = 0
+                  activeCOs.forEach((co) => {
+                    if (coMapping && coMapping[co] && (coMapping[co][po] === 1 || coMapping[co][po] === true)) {
+                      const coMax = coMarkAllocations[co] || 0
+                      const coObtained = getStudentCOObtained(co)
+                      const pct = coMax > 0 ? (coObtained / coMax) * 100 : (calculations.studentCOs[selectedStudentId]?.[co] || 0)
+                      if (pct > maxCO) maxCO = pct
+                    }
+                  })
+                  return maxCO > 0 ? maxCO : (direct || 0)
+                }
+
                 // compute coChartData
                 const coChartData = activeCOs.map((co) => {
                   const coMax = coMarkAllocations[co] || 0
-                  let coObtained = 0
-                  marksheetColumns.forEach((col) => {
-                    if ((col.co || '').replace(/\s+/g, '').toUpperCase() === co) {
-                      coObtained += getMarksheetColumnMark(student, col)
-                    }
-                  })
-                  const pct = coMax > 0 ? (coObtained / coMax) * 100 : 0
+                  const coObtained = getStudentCOObtained(co)
+                  const pct = coMax > 0 ? (coObtained / coMax) * 100 : (calculations.studentCOs[selectedStudentId]?.[co] || 0)
                   return {
                     name: co,
                     Attainment: parseFloat(pct.toFixed(2)),
@@ -3353,13 +3772,8 @@ const ComprehensiveReports = ({
 
                 const attainedCOCount = activeCOs.filter((co) => {
                   const coMax = coMarkAllocations[co] || 0
-                  let coObtained = 0
-                  marksheetColumns.forEach((col) => {
-                    if ((col.co || '').replace(/\s+/g, '').toUpperCase() === co) {
-                      coObtained += getMarksheetColumnMark(student, col)
-                    }
-                  })
-                  const pct = coMax > 0 ? (coObtained / coMax) * 100 : 0
+                  const coObtained = getStudentCOObtained(co)
+                  const pct = coMax > 0 ? (coObtained / coMax) * 100 : (calculations.studentCOs[selectedStudentId]?.[co] || 0)
                   return pct >= kpiCO
                 }).length
                 const totalCOCount = activeCOs.length
@@ -3367,7 +3781,7 @@ const ComprehensiveReports = ({
 
                 // compute poChartData
                 const poChartData = activePOs.map((po) => {
-                  const pct = calculations.studentPOs[selectedStudentId]?.[po] || 0
+                  const pct = getStudentPOPercentage(po)
                   return {
                     name: po,
                     Attainment: parseFloat(pct.toFixed(2)),
@@ -3376,7 +3790,7 @@ const ComprehensiveReports = ({
                 })
 
                 const attainedPOCount = activePOs.filter((po) => {
-                  const pct = calculations.studentPOs[selectedStudentId]?.[po] || 0
+                  const pct = getStudentPOPercentage(po)
                   return pct >= kpiPO
                 }).length
                 const totalPOCount = activePOs.length
@@ -3411,14 +3825,8 @@ const ComprehensiveReports = ({
                               <tbody>
                                 {activeCOs.map((co) => {
                                   const coMax = coMarkAllocations[co] || 0
-                                  let coObtained = 0
-                                  marksheetColumns.forEach((col) => {
-                                    if ((col.co || '').replace(/\s+/g, '').toUpperCase() === co) {
-                                      coObtained += getMarksheetColumnMark(student, col)
-                                    }
-                                  })
-
-                                  const pct = coMax > 0 ? (coObtained / coMax) * 100 : 0
+                                  const coObtained = getStudentCOObtained(co)
+                                  const pct = coMax > 0 ? (coObtained / coMax) * 100 : (calculations.studentCOs[selectedStudentId]?.[co] || 0)
                                   const isMet = pct >= kpiCO
 
                                   return (
@@ -3495,7 +3903,7 @@ const ComprehensiveReports = ({
                               </thead>
                               <tbody>
                                 {activePOs.map((po) => {
-                                  const pct = calculations.studentPOs[selectedStudentId]?.[po] || 0
+                                  const pct = getStudentPOPercentage(po)
                                   const isMet = pct >= kpiPO
 
                                   return (
@@ -3698,7 +4106,7 @@ const ComprehensiveReports = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {assessmentStats.map((stat) => (
+                    {(isSessional ? sessionalAssessmentStats : assessmentStats).map((stat) => (
                       <tr key={stat.id} className="hover:bg-green-50/40 border-b border-gray-200">
                         <td className="px-4 py-2 text-gray-800 font-bold">{stat.name}</td>
                         <td className="px-4 py-2 text-center text-gray-600 font-bold">{stat.maxMarks}</td>
@@ -4711,12 +5119,15 @@ const ComprehensiveReports = ({
                 <div>
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-tight">Assessment Components</p>
                   <p className="text-xl font-black text-purple-950 mt-0.5">
-                    {allAssessments.length} <span className="text-xs font-semibold text-gray-500">Components</span>
-                    {allAssessments.some(a => isExtraCT(a)) && (
-                      <span className="block text-[10px] font-semibold text-amber-700">
-                        ({allAssessments.filter(a => isExtraCT(a)).length} Extra/Replacement)
-                      </span>
-                    )}
+                    {isSessional
+                      ? <>{(labConfig?.components || []).filter(c => c.isEnabled).length} <span className="text-xs font-semibold text-gray-500">Lab Components</span></>
+                      : <>{allAssessments.length} <span className="text-xs font-semibold text-gray-500">Components</span>
+                        {allAssessments.some(a => isExtraCT(a)) && (
+                          <span className="block text-[10px] font-semibold text-amber-700">
+                            ({allAssessments.filter(a => isExtraCT(a)).length} Extra/Replacement)
+                          </span>
+                        )}</>
+                    }
                   </p>
                 </div>
               </div>
@@ -4951,7 +5362,7 @@ const ComprehensiveReports = ({
                   </div>
                 </div>
                 <span className="text-xs bg-indigo-100 text-indigo-800 font-bold px-3 py-1 rounded-full">
-                  {allAssessments.length} Components
+                  {isSessional ? (labConfig?.components || []).filter(c => c.isEnabled).length : allAssessments.length} Components
                 </span>
               </div>
 
@@ -4969,6 +5380,80 @@ const ComprehensiveReports = ({
                   </thead>
                   <tbody>
                     {(() => {
+                      // ── Sessional / Lab: show lab components ──
+                      if (isSessional) {
+                        const compLabels = { cpe: 'Continuous Performance Evaluation (CPE)', labReport: 'Lab Report', labFinal: 'Lab Final Exam', midQuiz: 'Mid / Quiz', viva: 'Viva-Voce', attendance: 'Attendance', assignment: 'Assignment', project: 'Project' }
+                        const compCategories = { cpe: 'Multi-Eval Component', labReport: 'Multi-Eval Component', labFinal: 'Single Evaluation', midQuiz: 'Single Evaluation', viva: 'Single Evaluation', attendance: 'Continuous', assignment: 'Continuous', project: 'Continuous' }
+                        const enabledComps = (labConfig?.components || []).filter(c => c.isEnabled)
+                        const effectiveEvalCOs = (labEvalCOs && labEvalCOs.length > 0) ? labEvalCOs : internalLabEvalCOs
+                        if (enabledComps.length === 0) {
+                          return (
+                            <tr>
+                              <td colSpan={6} className="px-5 py-6 text-center text-gray-400 italic font-semibold">
+                                No lab components configured yet.
+                              </td>
+                            </tr>
+                          )
+                        }
+                        return enabledComps.map((comp, idx) => {
+                          const pct = 100 > 0 ? (comp.maxMarks / 100) * 100 : 0
+                          const isMulti = ['cpe', 'labReport'].includes(comp.key)
+                          const activeSessions = isMulti
+                            ? (effectiveEvalCOs || []).filter(e => e.componentKey === comp.key && e.isActive)
+                            : []
+
+                          // Mapped CO(s)
+                          let compCO = comp.co || ''
+                          if (isMulti) {
+                            const sessionCOs = Array.from(new Set(activeSessions.map(s => s.co).filter(Boolean)))
+                            if (sessionCOs.length > 0) {
+                              compCO = sessionCOs.join(', ')
+                            } else if (!compCO) {
+                              compCO = 'N/A'
+                            }
+                          } else if (!compCO) {
+                            compCO = 'N/A'
+                          }
+
+                          // Associated POs
+                          const coTokens = compCO.split(',').map(s => s.trim().toUpperCase()).filter(c => c && c !== 'N/A')
+                          const mappedPOs = Array.from(new Set(
+                            coTokens.flatMap(c => activePOs.filter(po => coMapping?.[c]?.[po] === 1 || coMapping?.[c]?.[po] === '1'))
+                          ))
+
+                          return (
+                            <tr key={comp.key} className={idx % 2 === 0 ? 'bg-white' : 'bg-gray-50/40'}>
+                              <td className="px-5 py-3 font-bold text-gray-900">
+                                {compLabels[comp.key] || comp.name}
+                                {isMulti && (
+                                  <span className="ml-2 text-[10px] font-semibold text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded">
+                                    {activeSessions.length} Active Sessions
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 text-center">
+                                <span className="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-emerald-100 text-emerald-800">
+                                  {compCategories[comp.key] || 'Lab Component'}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-center font-mono font-bold text-emerald-900">
+                                {compCO}
+                              </td>
+                              <td className="px-4 py-3 text-center font-semibold text-blue-800">
+                                {mappedPOs.length > 0 ? mappedPOs.join(', ') : <span className="text-gray-400">—</span>}
+                              </td>
+                              <td className="px-4 py-3 text-center font-mono font-bold text-gray-900">
+                                {comp.maxMarks}
+                              </td>
+                              <td className="px-4 py-3 text-center font-bold text-emerald-800">
+                                {pct.toFixed(1)}%
+                              </td>
+                            </tr>
+                          )
+                        })
+                      }
+
+                      // ── Theory Course: show assessment categories ──
                       const categories = [
                         { id: 'cts', label: 'Class Tests (CT)', items: assessments.cts || [], color: 'bg-indigo-50 text-indigo-900 font-extrabold' },
                         { id: 'midTerm', label: 'Mid Term Exam', items: assessments.midTerm || [], color: 'bg-blue-50 text-blue-900 font-extrabold' },

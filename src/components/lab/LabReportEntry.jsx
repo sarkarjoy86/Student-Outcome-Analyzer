@@ -4,13 +4,14 @@
  */
 import LabCPEEntry from './LabCPEEntry'
 
-export default function LabReportEntry({ offering, students }) {
+export default function LabReportEntry({ offering, students, onMarksSaved }) {
   return (
     <LabCPEEntry
       offering={offering}
       students={students}
       componentKey="labReport"
       componentLabel="Lab Report"
+      onMarksSaved={onMarksSaved}
     />
   )
 }

@@ -8,6 +8,7 @@ import LabStudentMarks from '../models/LabStudentMarks.js'
 import { recomputeLabMarks } from '../utils/labScoring.js'
 import LabQuestionPaper from '../models/LabQuestionPaper.js'
 import { recalculateAttainments } from './teacherRoutes.js'
+import { logActivity } from '../utils/activityLogger.js'
 
 const router = express.Router()
 
@@ -96,7 +97,7 @@ router.post('/lab/:offeringId/config', requireAuth, async (req, res) => {
     const config = await LabAssessmentConfig.findOneAndUpdate(
       { courseOffering: offeringId },
       { courseOffering: offeringId, components, totalMarks: totalMarks || 100 },
-      { upsert: true, new: true, runValidators: true }
+      { upsert: true, returnDocument: 'after', runValidators: true }
     )
 
     // Clean up removed evaluations from LabEvaluationCO & LabStudentMarks if numEvaluations was decreased
@@ -132,9 +133,11 @@ router.post('/lab/:offeringId/config', requireAuth, async (req, res) => {
         doc.totalMark = totalMark
         await doc.save()
       }
-      recalculateAttainments(offeringId).catch(err => console.error('[Lab Attainment Calc Error]:', err))
     }
 
+    // Always recalculate attainments after config changes (not just on removals)
+    recalculateAttainments(offeringId).catch(err => console.error('[Lab Attainment Calc Error]:', err))
+    logActivity(offeringId, req.user._id, 'Lab Assessment Configured', `Saved lab assessment configuration`).catch(() => {})
     res.json({ success: true, config })
   } catch (err) {
     res.status(err.status || 500).json({ success: false, message: err.message })
@@ -247,9 +250,12 @@ router.post('/lab/:offeringId/evaluation-co', requireAuth, async (req, res) => {
           doc.totalMark = totalMark
           await doc.save()
         }
-        recalculateAttainments(offeringId).catch(err => console.error('[Lab Attainment Calc Error]:', err))
       }
     }
+
+    // Always recalculate attainments after CO mapping changes (not just on removals)
+    recalculateAttainments(offeringId).catch(err => console.error('[Lab Attainment Recalc Error]:', err))
+    logActivity(offeringId, req.user._id, 'CO Mapping Updated', `Updated evaluation CO mappings`).catch(() => {})
 
     const mappingsOut = await LabEvaluationCO.find({ courseOffering: offeringId })
       .sort({ componentKey: 1, evaluationNumber: 1 })
@@ -257,6 +263,124 @@ router.post('/lab/:offeringId/evaluation-co', requireAuth, async (req, res) => {
 
     res.json({ success: true, mappings: mappingsOut })
   } catch (err) {
+    res.status(err.status || 500).json({ success: false, message: err.message })
+  }
+})
+
+/**
+ * DELETE /api/lab/:offeringId/session/:componentKey/:evalNum
+ * Permanently deletes a specific evaluation session (e.g. Evaluation 2 or Lab Report 3),
+ * removes its marks, CO mapping, and question paper,
+ * renumbers subsequent sessions, updates config.numEvaluations, and recalculates attainments.
+ */
+router.delete('/lab/:offeringId/session/:componentKey/:evalNum', requireAuth, async (req, res) => {
+  try {
+    const { offeringId, componentKey, evalNum } = req.params
+    const targetNum = Number(evalNum)
+    if (!targetNum || targetNum < 1) {
+      return res.status(400).json({ success: false, message: 'Valid evalNum required' })
+    }
+    await verifyOfferingAccess(offeringId, req.user._id)
+
+    const config = await LabAssessmentConfig.findOne({ courseOffering: offeringId })
+    if (!config) {
+      return res.status(404).json({ success: false, message: 'Lab configuration not found' })
+    }
+
+    const comp = config.components.find(c => c.key === componentKey)
+    if (!comp) {
+      return res.status(400).json({ success: false, message: `Component '${componentKey}' not found` })
+    }
+
+    if ((comp.numEvaluations || 1) <= 1) {
+      return res.status(400).json({ success: false, message: 'Cannot delete the only evaluation session. At least 1 session is required.' })
+    }
+
+    // 1. Delete the specific session mapping
+    await LabEvaluationCO.deleteOne({
+      courseOffering: offeringId,
+      componentKey,
+      evaluationNumber: targetNum
+    })
+
+    // 2. Delete question paper for this session
+    await LabQuestionPaper.deleteOne({
+      courseOffering: offeringId,
+      componentKey,
+      evaluationNumber: targetNum
+    })
+
+    // 3. Remove marks for this evaluation from all students' LabStudentMarks
+    await LabStudentMarks.updateMany(
+      { courseOffering: offeringId, 'componentScores.componentKey': componentKey },
+      {
+        $pull: {
+          'componentScores.$.evaluationScores': {
+            evaluationNumber: targetNum
+          }
+        }
+      }
+    )
+
+    // 4. Renumber subsequent evaluation sessions in LabEvaluationCO (targetNum + 1 ... N -> -1)
+    const subsequentEvals = await LabEvaluationCO.find({
+      courseOffering: offeringId,
+      componentKey,
+      evaluationNumber: { $gt: targetNum }
+    }).sort({ evaluationNumber: 1 })
+
+    for (const doc of subsequentEvals) {
+      doc.evaluationNumber -= 1
+      await doc.save()
+    }
+
+    // 5. Renumber subsequent question papers
+    const subsequentQPs = await LabQuestionPaper.find({
+      courseOffering: offeringId,
+      componentKey,
+      evaluationNumber: { $gt: targetNum }
+    }).sort({ evaluationNumber: 1 })
+
+    for (const qp of subsequentQPs) {
+      qp.evaluationNumber -= 1
+      await qp.save()
+    }
+
+    // 6. Renumber subsequent evaluation marks for all students and recompute
+    comp.numEvaluations -= 1
+    await config.save()
+
+    const allStudentsMarks = await LabStudentMarks.find({ courseOffering: offeringId })
+    for (const stuDoc of allStudentsMarks) {
+      const cs = stuDoc.componentScores.find(c => c.componentKey === componentKey)
+      if (cs && cs.evaluationScores) {
+        cs.evaluationScores.forEach(ev => {
+          if (ev.evaluationNumber > targetNum) {
+            ev.evaluationNumber -= 1
+          }
+        })
+      }
+      const { componentScores, totalMark } = recomputeLabMarks(stuDoc, config)
+      stuDoc.componentScores = componentScores
+      stuDoc.totalMark = totalMark
+      await stuDoc.save()
+    }
+
+    // 7. Recalculate attainments
+    recalculateAttainments(offeringId).catch(err => console.error('[Lab Attainment Calc Error on Session Delete]:', err))
+
+    // 8. Log activity
+    const compLabel = componentKey === 'labReport' ? 'Lab Report' : 'Evaluation'
+    logActivity(offeringId, req.user._id, 'Session Deleted', `Deleted ${compLabel} #${targetNum}`).catch(() => {})
+
+    // 9. Fetch updated mappings
+    const updatedMappings = await LabEvaluationCO.find({ courseOffering: offeringId })
+      .sort({ componentKey: 1, evaluationNumber: 1 })
+      .lean()
+
+    res.json({ success: true, config, mappings: updatedMappings, message: `${compLabel} #${targetNum} deleted successfully` })
+  } catch (err) {
+    console.error('[Delete Lab Session Error]:', err)
     res.status(err.status || 500).json({ success: false, message: err.message })
   }
 })
@@ -274,9 +398,42 @@ router.get('/lab/:offeringId/marks', requireAuth, async (req, res) => {
     const { offeringId } = req.params
     await verifyOfferingAccess(offeringId, req.user._id)
 
+    const config = await LabAssessmentConfig.findOne({ courseOffering: offeringId }).lean()
     const marks = await LabStudentMarks.find({ courseOffering: offeringId })
       .populate('student', 'studentId name')
       .lean()
+
+    // Sanitize and clamp existing marks so invalid historical data never renders or propagates
+    if (config && config.components) {
+      marks.forEach(m => {
+        ;(m.componentScores || []).forEach(cs => {
+          const cCfg = config.components.find(c => c.key === cs.componentKey)
+          if (cCfg) {
+            const isMulti = ['cpe', 'labReport'].includes(cs.componentKey)
+            if (isMulti) {
+              const perLimit = cCfg.maxMarks || 20
+              ;(cs.evaluationScores || []).forEach(ev => {
+                if (ev.totalScore !== undefined && ev.totalScore !== null && ev.totalScore !== '') {
+                  ev.totalScore = Math.min(perLimit, Math.max(0, Number(ev.totalScore) || 0))
+                }
+                if (Array.isArray(ev.criterionScores)) {
+                  ev.criterionScores.forEach(c => {
+                    if (c.score !== undefined && c.score !== null && c.score !== '') {
+                      c.score = Math.min(perLimit, Math.max(0, Number(c.score) || 0))
+                    }
+                  })
+                }
+              })
+            } else {
+              const compLimit = cCfg.maxMarks !== undefined ? cCfg.maxMarks : 100
+              if (cs.directScore !== null && cs.directScore !== undefined && cs.directScore !== '') {
+                cs.directScore = Math.min(compLimit, Math.max(0, Number(cs.directScore) || 0))
+              }
+            }
+          }
+        })
+      })
+    }
 
     res.json({ success: true, marks })
   } catch (err) {
@@ -315,11 +472,18 @@ router.post('/lab/:offeringId/marks/:componentKey', requireAuth, async (req, res
     }
 
     const isMultiEval = ['cpe', 'labReport'].includes(componentKey)
+    const perEvalLimit = componentConfig.maxMarks || 20
+    const compLimit = componentConfig.maxMarks !== undefined ? componentConfig.maxMarks : 100
     const ops = []
 
     for (const entry of marksData) {
-      const studentId = entry.studentId
+      let studentId = entry.studentId
       if (!studentId) continue
+
+      if (!mongoose.Types.ObjectId.isValid(studentId)) {
+        const studentDoc = await Student.findOne({ studentId }).lean()
+        if (studentDoc) studentId = studentDoc._id
+      }
 
       // Fetch existing doc to merge (upsert-safe)
       let existing = await LabStudentMarks.findOne({
@@ -343,21 +507,38 @@ router.post('/lab/:offeringId/marks/:componentKey', requireAuth, async (req, res
       }
 
       if (isMultiEval) {
-        // Merge evaluationScores (replace existing eval numbers, keep others)
+        // Merge evaluationScores (replace existing eval numbers, keep others) with strict limit enforcement
         const incomingEvals = entry.evaluationScores || []
         incomingEvals.forEach(inEv => {
+          const clampedEv = { ...inEv }
+          if (clampedEv.totalScore !== undefined && clampedEv.totalScore !== null && clampedEv.totalScore !== '') {
+            clampedEv.totalScore = Math.min(perEvalLimit, Math.max(0, Number(clampedEv.totalScore) || 0))
+          }
+          if (Array.isArray(clampedEv.criterionScores)) {
+            clampedEv.criterionScores = clampedEv.criterionScores.map(c => ({
+              ...c,
+              score: c.score !== undefined && c.score !== null && c.score !== ''
+                ? Math.min(perEvalLimit, Math.max(0, Number(c.score) || 0))
+                : c.score
+            }))
+          }
+
           const evIdx = existing.componentScores[csIdx].evaluationScores
-            .findIndex(ev => ev.evaluationNumber === inEv.evaluationNumber)
+            .findIndex(ev => ev.evaluationNumber === clampedEv.evaluationNumber)
           if (evIdx >= 0) {
-            existing.componentScores[csIdx].evaluationScores[evIdx] = inEv
+            existing.componentScores[csIdx].evaluationScores[evIdx] = clampedEv
           } else {
-            existing.componentScores[csIdx].evaluationScores.push(inEv)
+            existing.componentScores[csIdx].evaluationScores.push(clampedEv)
           }
         })
         existing.componentScores[csIdx].directScore = null
       } else {
-        // Simple component
-        existing.componentScores[csIdx].directScore = entry.directScore ?? null
+        // Simple component with strict limit enforcement
+        let directScore = entry.directScore ?? null
+        if (directScore !== null && directScore !== undefined && directScore !== '') {
+          directScore = Math.min(compLimit, Math.max(0, Number(directScore) || 0))
+        }
+        existing.componentScores[csIdx].directScore = directScore
         existing.componentScores[csIdx].isAbsent = Boolean(entry.isAbsent)
         existing.componentScores[csIdx].evaluationScores = []
       }
@@ -373,6 +554,9 @@ router.post('/lab/:offeringId/marks/:componentKey', requireAuth, async (req, res
     await Promise.all(ops)
     // Recalculate CO/PO attainments automatically
     recalculateAttainments(offeringId).catch(err => console.error('[Lab Attainment Calc Error]:', err))
+    // Log activity
+    const compDisplayNames = { cpe: 'CPE', labReport: 'Lab Report', labFinal: 'Lab Final', midQuiz: 'Mid/Quiz', viva: 'Viva-Voce', attendance: 'Attendance', assignment: 'Assignment', project: 'Project' }
+    logActivity(offeringId, req.user._id, 'Marks Saved', `Entered/Updated student marks for: ${compDisplayNames[componentKey] || componentKey} (${marksData.length} students)`).catch(() => {})
     res.json({ success: true, message: `Marks saved for component: ${componentKey}` })
   } catch (err) {
     console.error('[Lab Marks Save Error]:', err)
@@ -481,10 +665,184 @@ router.post('/lab/:offeringId/question-paper/:componentKey', requireAuth, async 
     const qp = await LabQuestionPaper.findOneAndUpdate(
       { courseOffering: offeringId, componentKey, evaluationNumber },
       { $set: { meta: metaToSave, questions: questions || [], content: content || '' } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     )
 
+    const compDisplayNames = { cpe: 'CPE', labReport: 'Lab Report', labFinal: 'Lab Final', midQuiz: 'Mid/Quiz', viva: 'Viva-Voce', attendance: 'Attendance', assignment: 'Assignment', project: 'Project' }
+    const compLabel = compDisplayNames[componentKey] || componentKey
+    const targetLabel = evaluationNumber ? `${compLabel} (Session ${evaluationNumber})` : compLabel
+    logActivity(offeringId, req.user._id, 'Question Paper Updated', `Saved/Updated question paper for: ${targetLabel}`).catch(() => {})
+
     res.json({ success: true, qp })
+  } catch (err) {
+    res.status(err.status || 500).json({ success: false, message: err.message })
+  }
+})
+
+// ════════════════════════════════════════════════════════════════════════════
+// PER-STUDENT CO DATA (for Heatmap in Reports)
+// ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * GET /api/lab/:offeringId/student-co-data
+ * Returns per-student CO% and PO% (keyed by student roll/studentId)
+ * Used by ComprehensiveReports heatmap for sessional courses
+ */
+router.get('/lab/:offeringId/student-co-data', requireAuth, async (req, res) => {
+  try {
+    const { offeringId } = req.params
+    const offering = await verifyOfferingAccess(offeringId, req.user._id)
+
+    const offeringFull = await CourseOffering.findById(offeringId).populate('course').lean()
+    const config = await LabAssessmentConfig.findOne({ courseOffering: offeringId }).lean()
+    if (!config) return res.json({ success: true, studentCOs: {}, studentPOs: {} })
+
+    const evalCOList = await LabEvaluationCO.find({ courseOffering: offeringId }).lean()
+    const allLabMarks = await LabStudentMarks.find({ courseOffering: offeringId })
+      .populate('student', 'studentId name')
+      .lean()
+
+    const rawCoMapping = offeringFull?.course?.coPoMapping || {}
+    const coMapping = {}
+    Object.keys(rawCoMapping).forEach(coK => {
+      const normCo = coK.replace(/\s+/g, '').toUpperCase()
+      coMapping[normCo] = {}
+      Object.keys(rawCoMapping[coK] || {}).forEach(poK => {
+        coMapping[normCo][poK.replace(/\s+/g, '').toUpperCase()] = rawCoMapping[coK][poK]
+      })
+    })
+
+    const enabledComponents = (config.components || []).filter(c => c.isEnabled)
+
+    // Build coMaxMarks per CO
+    const coMaxMarks = {}
+    for (let i = 1; i <= 12; i++) coMaxMarks[`CO${i}`] = 0
+
+    enabledComponents.forEach(comp => {
+      const compMarks = parseFloat(comp.maxMarks) || 0
+      if (compMarks <= 0) return
+
+      const isMulti = ['cpe', 'labReport'].includes(comp.key)
+      if (isMulti) {
+        const activeSessions = evalCOList.filter(e => e.componentKey === comp.key && e.isActive !== false && e.co)
+        if (activeSessions.length > 0) {
+          const marksPerSession = compMarks / activeSessions.length
+          activeSessions.forEach(s => {
+            const normCo = s.co.replace(/\s+/g, '').toUpperCase()
+            if (normCo.startsWith('CO')) {
+              coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + marksPerSession
+            }
+          })
+        } else {
+          const fallbackCo = comp.co || evalCOList.find(e => e.componentKey === comp.key && e.co)?.co
+          if (fallbackCo) {
+            const normCo = fallbackCo.replace(/\s+/g, '').toUpperCase()
+            if (normCo.startsWith('CO')) {
+              coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + compMarks
+            }
+          }
+        }
+      } else {
+        if (comp.co) {
+          const normCo = comp.co.replace(/\s+/g, '').toUpperCase()
+          if (normCo.startsWith('CO')) coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + compMarks
+        }
+      }
+    })
+
+    const studentCOs = {}
+    const studentPOs = {}
+
+    allLabMarks.forEach(labDoc => {
+      const studentRollId = labDoc.student?.studentId || labDoc.student?._id?.toString()
+      if (!studentRollId) return
+      const sMongoId = labDoc.student?._id?.toString()
+
+      const coObtained = {}
+      for (let i = 1; i <= 12; i++) coObtained[`CO${i}`] = 0
+
+      ;(labDoc.componentScores || []).forEach(cs => {
+        const comp = enabledComponents.find(c => c.key === cs.componentKey)
+        if (!comp) return
+        const compMarks = parseFloat(comp.maxMarks) || 0
+        if (compMarks <= 0) return
+
+        const isMulti = ['cpe', 'labReport'].includes(comp.key)
+        if (isMulti) {
+          const activeSessions = evalCOList.filter(e => e.componentKey === comp.key && e.isActive !== false && e.co)
+          const activeCount = activeSessions.length > 0 ? activeSessions.length : (comp.numEvaluations || 1)
+          const perEvalWeight = compMarks / activeCount
+
+          ;(cs.evaluationScores || []).forEach(evScore => {
+            const evCODoc = evalCOList.find(e => e.componentKey === comp.key && e.evaluationNumber === evScore.evaluationNumber)
+            if (evCODoc?.isActive !== false && evCODoc?.co) {
+              const normCo = evCODoc.co.replace(/\s+/g, '').toUpperCase()
+              if (normCo.startsWith('CO')) {
+                let rawObtained = 0
+                if (evScore.totalScore !== undefined && evScore.totalScore !== null && Number(evScore.totalScore) > 0) {
+                  rawObtained = Number(evScore.totalScore)
+                } else if (evScore.scaledScore !== undefined && evScore.scaledScore !== null && Number(evScore.scaledScore) > 0) {
+                  rawObtained = Number(evScore.scaledScore)
+                } else if (evScore.criterionScores && evScore.criterionScores.length > 0) {
+                  rawObtained = evScore.criterionScores.reduce((acc, c) => acc + (Number(c.score) || 0), 0)
+                }
+                const sessionContribution = (Math.min(rawObtained, compMarks) / (compMarks || 1)) * perEvalWeight
+                coObtained[normCo] = (coObtained[normCo] || 0) + sessionContribution
+              }
+            }
+          })
+        } else {
+          if (comp.co) {
+            const normCo = comp.co.replace(/\s+/g, '').toUpperCase()
+            if (normCo.startsWith('CO')) {
+              let obtained = 0
+              if (cs.directScore !== null && cs.directScore !== undefined) {
+                obtained = Math.min(Number(cs.directScore) || 0, compMarks)
+              } else if (cs.scaledScore !== null && cs.scaledScore !== undefined && Number(cs.scaledScore) > 0) {
+                obtained = Math.min(Number(cs.scaledScore) || 0, compMarks)
+              }
+              coObtained[normCo] = (coObtained[normCo] || 0) + obtained
+            }
+          }
+        }
+      })
+
+      const coPctMap = {}
+      for (let i = 1; i <= 12; i++) {
+        const coKey = `CO${i}`
+        const max = coMaxMarks[coKey]
+        coPctMap[coKey] = max > 0 ? Math.round(((coObtained[coKey] / max) * 100) * 10) / 10 : 0
+      }
+
+      studentCOs[studentRollId] = coPctMap
+      if (sMongoId && sMongoId !== studentRollId) {
+        studentCOs[sMongoId] = coPctMap
+      }
+
+      // Build PO attainment per student from CO
+      const poPctMap = {}
+      for (let p = 1; p <= 12; p++) {
+        const poKey = `PO${p}`
+        const relatedCOs = []
+        for (let i = 1; i <= 12; i++) {
+          const coKey = `CO${i}`
+          if (coMapping[coKey]?.[poKey] === 1 || coMapping[coKey]?.[poKey] === '1') relatedCOs.push(coKey)
+        }
+        if (relatedCOs.length > 0) {
+          const avg = relatedCOs.reduce((s, co) => s + (coPctMap[co] || 0), 0) / relatedCOs.length
+          poPctMap[poKey] = Math.round(avg * 10) / 10
+        } else {
+          poPctMap[poKey] = 0
+        }
+      }
+
+      studentPOs[studentRollId] = poPctMap
+      if (sMongoId && sMongoId !== studentRollId) {
+        studentPOs[sMongoId] = poPctMap
+      }
+    })
+
+    res.json({ success: true, studentCOs, studentPOs })
   } catch (err) {
     res.status(err.status || 500).json({ success: false, message: err.message })
   }

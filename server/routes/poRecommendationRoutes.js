@@ -103,10 +103,11 @@ export async function calculateAndSyncStudentPO(studentIdOrDbId, targetThreshold
     const courseCode = course.courseCode || 'N/A';
     const courseTitle = course.courseName || 'N/A';
     const creditHours = parseFloat(course.creditHours) || 3;
+    const isSessionalCourse = course?.courseType === 'sessional';
 
     // Fetch assessments for this course offering
     const assessments = await Assessment.find({ courseOffering: offering._id });
-    if (!assessments || assessments.length === 0) continue;
+    if (!isSessionalCourse && (!assessments || assessments.length === 0)) continue;
 
     const assessmentIds = assessments.map(a => a._id);
 
@@ -123,7 +124,7 @@ export async function calculateAndSyncStudentPO(studentIdOrDbId, targetThreshold
       courseOffering: offering._id
     });
 
-    if (!studentMarksDocs || studentMarksDocs.length === 0) continue; // Skip offerings with no student marks recorded
+    if (!isSessionalCourse && (!studentMarksDocs || studentMarksDocs.length === 0)) continue; // Skip theory offerings with no student marks recorded
 
     const marksMap = {};
     studentMarksDocs.forEach(m => {
@@ -142,11 +143,10 @@ export async function calculateAndSyncStudentPO(studentIdOrDbId, targetThreshold
     // Calculate CO1..CO12 attainments for this student in this course
     const courseCOs = {};
     const coDetailsList = [];
-    const isSessionalCourse = course?.courseType === 'sessional';
 
     if (isSessionalCourse) {
       const labConfig = await LabAssessmentConfig.findOne({ courseOffering: offering._id }).lean();
-      const labMarksDoc = await LabStudentMarks.findOne({ student: studentId, courseOffering: offering._id }).lean();
+      const labMarksDoc = await LabStudentMarks.findOne({ student: studentDbId, courseOffering: offering._id }).lean();
       const labEvalCOList = await LabEvaluationCO.find({ courseOffering: offering._id }).lean();
 
       if (labConfig && labMarksDoc) {
@@ -254,14 +254,22 @@ export async function calculateAndSyncStudentPO(studentIdOrDbId, targetThreshold
     // Calculate Course Overall Grade
     let courseObtainedTotal = 0;
     let courseMaxTotal = 0;
-    assessments.forEach(a => {
-      const aId = a._id.toString();
-      courseMaxTotal += parseFloat(a.maxMarks) || 0;
-      const sMarkDoc = marksMap[aId];
-      if (sMarkDoc) {
-        courseObtainedTotal += parseFloat(sMarkDoc.totalMark || 0) || 0;
-      }
-    });
+
+    if (isSessionalCourse) {
+      // For sessional: use lab marks total
+      const labMarksDocForGrade = await LabStudentMarks.findOne({ student: studentDbId, courseOffering: offering._id }).lean();
+      courseMaxTotal = 100;
+      courseObtainedTotal = labMarksDocForGrade?.totalMarks || labMarksDocForGrade?.componentScores?.reduce((s, c) => s + (c.scaledScore ?? c.directScore ?? 0), 0) || 0;
+    } else {
+      assessments.forEach(a => {
+        const aId = a._id.toString();
+        courseMaxTotal += parseFloat(a.maxMarks) || 0;
+        const sMarkDoc = marksMap[aId];
+        if (sMarkDoc) {
+          courseObtainedTotal += parseFloat(sMarkDoc.totalMark || 0) || 0;
+        }
+      });
+    }
 
     const coursePercentage = courseMaxTotal > 0 ? (courseObtainedTotal / courseMaxTotal) * 100 : 0;
     const { grade, gp } = getGradeAndGP(coursePercentage);

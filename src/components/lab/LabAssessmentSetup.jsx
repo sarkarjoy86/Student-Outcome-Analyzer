@@ -5,7 +5,7 @@ import {
   FlaskConical, Save, Loader2, AlertCircle, CheckCircle2,
   Plus, Trash2, ChevronDown, ChevronUp, Calendar,
   FileText, BookOpen, GraduationCap, ClipboardList, Award,
-  CheckSquare, Users, Target, X
+  CheckSquare, Users, Target, X, RotateCcw, Minus
 } from 'lucide-react'
 
 const LabQuestionPaperEditor = lazy(() => import('./LabQuestionPaperEditor'))
@@ -38,11 +38,191 @@ const COLOR = {
   blue:   { bg:'bg-blue-50',   border:'border-blue-200',   text:'text-blue-700',   badgeBg:'bg-blue-100',   headerBg:'bg-blue-600',   ring:'focus:ring-blue-300',   togBg:'bg-blue-600'   },
 }
 
-const DEFAULT_CRITERIA = [
-  { name: 'Problem Analysis',  weight: 40, maxScore: 4 },
-  { name: 'Pseudo-code',       weight: 30, maxScore: 3 },
-  { name: 'Implementation',    weight: 30, maxScore: 3 },
+// Default Criteria Templates (matched to Teacher Default Rubrics)
+const DEFAULT_CPE_CRITERIA = [
+  { name: 'Problem Understanding & Formulation', weight: 40, maxScore: 8 },
+  { name: 'Implementation',                      weight: 30, maxScore: 6 },
+  { name: 'Solution / Results & Code Readability', weight: 30, maxScore: 6 },
 ]
+
+const DEFAULT_LAB_REPORT_CRITERIA = [
+  { name: 'Content',        weight: 40, maxScore: 4 },
+  { name: 'Organization',   weight: 30, maxScore: 3 },
+  { name: 'Writting Skill', weight: 30, maxScore: 3 },
+]
+
+// Dynamically gets default criteria for a component: uses teacher's saved comp.rubricCriteria if present, else fallback
+export const getDefaultCriteriaForComponent = (compKey, comp) => {
+  if (comp?.rubricCriteria && comp.rubricCriteria.length > 0) {
+    return comp.rubricCriteria.map(cr => ({
+      name: cr.name,
+      weight: Number(cr.weight) || 0,
+      maxScore: Number(cr.maxScore) || 0,
+    }))
+  }
+  if (compKey === 'labReport') {
+    return DEFAULT_LAB_REPORT_CRITERIA.map(c => ({ ...c }))
+  }
+  return DEFAULT_CPE_CRITERIA.map(c => ({ ...c }))
+}
+
+/**
+ * Rebalances criteria weights so they strictly sum to 100%, and updates maxScore based on totalMarks.
+ */
+export const balanceCriteriaWeights = (criteria, totalMarks = 100) => {
+  if (!criteria || criteria.length === 0) return []
+  const n = criteria.length
+  if (n === 1) {
+    const pts = Math.round(totalMarks * 10) / 10
+    return [{ ...criteria[0], weight: 100, maxScore: pts }]
+  }
+
+  const currentSum = criteria.reduce((sum, c) => sum + (Number(c.weight) || 0), 0)
+  let newWeights
+  if (currentSum <= 0) {
+    const base = Math.floor(100 / n)
+    newWeights = Array(n).fill(base)
+    let rem = 100 - base * n
+    for (let i = 0; i < rem; i++) newWeights[i] += 1
+  } else {
+    newWeights = criteria.map(c => Math.round(((Number(c.weight) || 0) / currentSum) * 100))
+    let sum = newWeights.reduce((a, b) => a + b, 0)
+    let diff = 100 - sum
+    if (diff !== 0) {
+      let maxIdx = 0
+      let maxVal = -1
+      newWeights.forEach((w, idx) => {
+        if (w > maxVal) {
+          maxVal = w
+          maxIdx = idx
+        }
+      })
+      newWeights[maxIdx] += diff
+      if (newWeights[maxIdx] < 0) newWeights[maxIdx] = 0
+    }
+  }
+
+  return criteria.map((c, i) => {
+    const w = newWeights[i]
+    const rawPts = (w / 100) * totalMarks
+    const maxScore = Math.round(rawPts * 10) / 10
+    return {
+      ...c,
+      weight: w,
+      maxScore: Number.isInteger(maxScore) ? maxScore : maxScore
+    }
+  })
+}
+
+/**
+ * Intelligently adds a new criterion and redistributes weights so total stays strictly 100%.
+ */
+export const smartAddCriterion = (currentList = [], totalMarks = 100) => {
+  const current = currentList || []
+  const n = current.length + 1
+  if (current.length === 0) {
+    const pts = Math.round(totalMarks * 10) / 10
+    return [{ name: 'New Criterion', weight: 100, maxScore: pts }]
+  }
+
+  // Fair share for new criterion: 100 / n rounded, clamped between 5% and 50%
+  const newShare = Math.max(5, Math.min(50, Math.round(100 / n)))
+  const remainingWeight = 100 - newShare
+
+  const currentSum = current.reduce((sum, c) => sum + (Number(c.weight) || 0), 0)
+  let scaledWeights = []
+  if (currentSum <= 0) {
+    const base = Math.floor(remainingWeight / current.length)
+    scaledWeights = Array(current.length).fill(base)
+    let rem = remainingWeight - base * current.length
+    for (let i = 0; i < rem; i++) scaledWeights[i] += 1
+  } else {
+    scaledWeights = current.map(c => Math.round(((Number(c.weight) || 0) / currentSum) * remainingWeight))
+    const sumScaled = scaledWeights.reduce((a, b) => a + b, 0)
+    let diff = remainingWeight - sumScaled
+    if (diff !== 0) {
+      let maxIdx = 0
+      let maxVal = -1
+      scaledWeights.forEach((w, idx) => {
+        if (w > maxVal) {
+          maxVal = w
+          maxIdx = idx
+        }
+      })
+      scaledWeights[maxIdx] += diff
+    }
+  }
+
+  const result = current.map((c, i) => {
+    const w = scaledWeights[i]
+    const rawPts = (w / 100) * totalMarks
+    const maxScore = Math.round(rawPts * 10) / 10
+    return {
+      ...c,
+      weight: w,
+      maxScore: Number.isInteger(maxScore) ? maxScore : maxScore
+    }
+  })
+
+  const newPts = Math.round(((newShare / 100) * totalMarks) * 10) / 10
+  result.push({
+    name: 'New Criterion',
+    weight: newShare,
+    maxScore: Number.isInteger(newPts) ? newPts : newPts
+  })
+
+  // Final check to make sure total weight is strictly 100
+  const finalSum = result.reduce((s, c) => s + c.weight, 0)
+  if (finalSum !== 100) {
+    result[0].weight += (100 - finalSum)
+    const rawPts = (result[0].weight / 100) * totalMarks
+    result[0].maxScore = Math.round(rawPts * 10) / 10
+  }
+
+  return result
+}
+
+/**
+ * Removes criterion at idx and scales remaining criteria up so total weight is strictly 100%.
+ */
+export const smartRemoveCriterion = (currentList = [], idx, totalMarks = 100) => {
+  const filtered = (currentList || []).filter((_, i) => i !== idx)
+  if (filtered.length === 0) return []
+  return balanceCriteriaWeights(filtered, totalMarks)
+}
+
+/**
+ * Updates criterion field. When weight changes, maxScore is recalculated; when maxScore changes, weight is recalculated.
+ */
+export const smartUpdateCriterion = (currentList = [], idx, field, value, totalMarks = 100) => {
+  const updated = [...(currentList || [])]
+  if (!updated[idx]) return updated
+
+  if (field === 'weight') {
+    const numWeight = Math.max(0, Math.min(100, Number(value) || 0))
+    const rawPts = (numWeight / 100) * totalMarks
+    const maxScore = Math.round(rawPts * 10) / 10
+    updated[idx] = {
+      ...updated[idx],
+      weight: numWeight,
+      maxScore: Number.isInteger(maxScore) ? maxScore : maxScore
+    }
+  } else if (field === 'maxScore') {
+    const numScore = Math.max(0, Number(value) || 0)
+    const weight = totalMarks > 0 ? Math.round((numScore / totalMarks) * 100) : updated[idx].weight
+    updated[idx] = {
+      ...updated[idx],
+      maxScore: numScore,
+      weight: Math.min(100, weight)
+    }
+  } else {
+    updated[idx] = {
+      ...updated[idx],
+      [field]: value
+    }
+  }
+  return updated
+}
 
 function Toggle({ checked, onChange, togBg = 'bg-indigo-600' }) {
   return (
@@ -53,7 +233,7 @@ function Toggle({ checked, onChange, togBg = 'bg-indigo-600' }) {
   )
 }
 
-export default function LabAssessmentSetup({ offering, students = [], dbCourseOutcomes = [], onOpenQuestionPaper }) {
+export default function LabAssessmentSetup({ offering, students = [], dbCourseOutcomes = [], onOpenQuestionPaper, onConfigSaved }) {
   const [config, setConfig]           = useState(null)
   const [evalCOs, setEvalCOs]         = useState([])
   const [loading, setLoading]         = useState(true)
@@ -62,6 +242,10 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   const [success, setSuccess]         = useState('')
   const [openQP, setOpenQP]           = useState(null)
   const [modalEvalKey, setModalEvalKey] = useState(null)
+  const [modalInitialSnapshot, setModalInitialSnapshot] = useState(null)
+  const [showUnsavedConfirm, setShowUnsavedConfirm]     = useState(false)
+  const [sessionToDelete, setSessionToDelete]           = useState(null)
+  const [deletingSession, setDeletingSession]           = useState(false)
 
   // Background Scroll Lock when CO Mapping modal is open
   useEffect(() => {
@@ -88,8 +272,23 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
         apiService.getLabConfig(offering._id),
         apiService.getLabEvaluationCO(offering._id),
       ])
+      const comps = configData?.config?.components || []
+      const rawMappings = evalCOData?.mappings || []
+      // Sanitize: replace any stale legacy criteria (e.g. old static 'Problem Analysis') with current component default
+      const cleanedMappings = rawMappings.map(m => {
+        const crList = m.rubricCriteria || []
+        const hasLegacy = crList.some(c => c.name === 'Problem Analysis' || c.name === 'Pseudo-code')
+        if (hasLegacy) {
+          const comp = comps.find(c => c.key === m.componentKey)
+          return {
+            ...m,
+            rubricCriteria: getDefaultCriteriaForComponent(m.componentKey, comp)
+          }
+        }
+        return m
+      })
       setConfig(configData.config)
-      setEvalCOs(evalCOData.mappings || [])
+      setEvalCOs(cleanedMappings)
     } catch (err) { setError(err.message || 'Failed to load') }
     finally { setLoading(false) }
   }
@@ -132,31 +331,84 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   const updateComp = (key, field, value) =>
     setConfig(prev => ({ ...prev, components: prev.components.map(c => c.key === key ? { ...c, [field]: value } : c) }))
 
-  const updateRubricCrit = (compKey, idx, field, value) =>
+  const updateCompMaxMarks = (key, newMax) => {
+    const numMax = Number(newMax) || 0
+    setConfig(prev => ({
+      ...prev,
+      components: prev.components.map(c => {
+        if (c.key !== key) return c
+        const updatedCriteria = (c.rubricCriteria || []).map(cr => {
+          const rawPts = ((Number(cr.weight) || 0) / 100) * numMax
+          const maxScore = Math.round(rawPts * 10) / 10
+          return {
+            ...cr,
+            maxScore: Number.isInteger(maxScore) ? maxScore : maxScore
+          }
+        })
+        return { ...c, maxMarks: numMax, rubricCriteria: updatedCriteria }
+      })
+    }))
+  }
+
+  const updateRubricCrit = (compKey, idx, field, value) => {
+    const comp = getComp(compKey)
+    const totalMarks = comp?.maxMarks || 100
     setConfig(prev => ({
       ...prev,
       components: prev.components.map(c => {
         if (c.key !== compKey) return c
-        const cr = [...(c.rubricCriteria || [])]; cr[idx] = { ...cr[idx], [field]: value }
-        return { ...c, rubricCriteria: cr }
+        return {
+          ...c,
+          rubricCriteria: smartUpdateCriterion(c.rubricCriteria, idx, field, value, totalMarks)
+        }
       })
     }))
+  }
 
-  const addRubricCrit = compKey =>
+  const addRubricCrit = compKey => {
+    const comp = getComp(compKey)
+    const totalMarks = comp?.maxMarks || 100
     setConfig(prev => ({
       ...prev,
-      components: prev.components.map(c =>
-        c.key !== compKey ? c : { ...c, rubricCriteria: [...(c.rubricCriteria || []), { name: 'New Criterion', weight: 10, maxScore: 2 }] }
-      )
+      components: prev.components.map(c => {
+        if (c.key !== compKey) return c
+        return {
+          ...c,
+          rubricCriteria: smartAddCriterion(c.rubricCriteria, totalMarks)
+        }
+      })
     }))
+  }
 
-  const removeRubricCrit = (compKey, idx) =>
+  const removeRubricCrit = (compKey, idx) => {
+    const comp = getComp(compKey)
+    const totalMarks = comp?.maxMarks || 100
     setConfig(prev => ({
       ...prev,
-      components: prev.components.map(c =>
-        c.key !== compKey ? c : { ...c, rubricCriteria: (c.rubricCriteria || []).filter((_, i) => i !== idx) }
-      )
+      components: prev.components.map(c => {
+        if (c.key !== compKey) return c
+        return {
+          ...c,
+          rubricCriteria: smartRemoveCriterion(c.rubricCriteria, idx, totalMarks)
+        }
+      })
     }))
+  }
+
+  const autoBalanceRubricCrit = compKey => {
+    const comp = getComp(compKey)
+    const totalMarks = comp?.maxMarks || 100
+    setConfig(prev => ({
+      ...prev,
+      components: prev.components.map(c => {
+        if (c.key !== compKey) return c
+        return {
+          ...c,
+          rubricCriteria: balanceCriteriaWeights(c.rubricCriteria, totalMarks)
+        }
+      })
+    }))
+  }
 
   const getEvalCO = (compKey, n) => evalCOs.find(e => e.componentKey === compKey && e.evaluationNumber === n) || {}
   
@@ -181,6 +433,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
 
       // Auto-propagate CO: when updating session 1, cascade to subsequent sessions that are currently unset
       if (field === 'co' && value && n === 1) {
+        updateComp(compKey, 'co', value)
         const comp = getComp(compKey)
         const totalEvals = comp?.numEvaluations || 1
         for (let s = 2; s <= totalEvals; s++) {
@@ -300,7 +553,10 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
       }
       setSuccess('Sessions and configuration saved successfully!')
       setTimeout(() => setSuccess(''), 3000)
+      if (onConfigSaved) onConfigSaved()
       setModalEvalKey(null)
+      setModalInitialSnapshot(null)
+      setShowUnsavedConfirm(false)
       // Reload fresh config from server so the view reflects exactly what was persisted
       await loadAll()
     } catch (e) {
@@ -310,20 +566,195 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
     }
   }
 
-  const addEvaluationSession = compKey => {
+  const handleOpenModal = (key) => {
+    const currentComp = getComp(key)
+    const updated = evalCOs.map(m => {
+      if (m.componentKey === key) {
+        const hasLegacy = (m.rubricCriteria || []).some(c => c.name === 'Problem Analysis' || c.name === 'Pseudo-code')
+        if (hasLegacy) {
+          return {
+            ...m,
+            rubricCriteria: getDefaultCriteriaForComponent(key, currentComp)
+          }
+        }
+      }
+      return m
+    })
+    setEvalCOs(updated)
+    setModalInitialSnapshot(JSON.stringify({
+      numEvaluations: currentComp?.numEvaluations,
+      evalCOs: updated.filter(e => e.componentKey === key)
+    }))
+    setModalEvalKey(key)
+  }
+
+  const hasUnsavedChanges = useMemo(() => {
+    if (!modalEvalKey || !modalInitialSnapshot) return false
+    const currentComp = getComp(modalEvalKey)
+    const currentSnapshot = JSON.stringify({
+      numEvaluations: currentComp?.numEvaluations,
+      evalCOs: evalCOs.filter(e => e.componentKey === modalEvalKey)
+    })
+    return currentSnapshot !== modalInitialSnapshot
+  }, [modalEvalKey, modalInitialSnapshot, config, evalCOs])
+
+  const handleRequestCloseModal = () => {
+    if (hasUnsavedChanges) {
+      setShowUnsavedConfirm(true)
+    } else {
+      setModalEvalKey(null)
+      setModalInitialSnapshot(null)
+    }
+  }
+
+  const handleDiscardAndClose = async () => {
+    setShowUnsavedConfirm(false)
+    setModalEvalKey(null)
+    setModalInitialSnapshot(null)
+    await loadAll()
+  }
+
+  const handleConfirmDeleteSession = async () => {
+    if (!sessionToDelete) return
+    try {
+      setDeletingSession(true)
+      setError('')
+      const res = await apiService.deleteLabSession(offering._id, sessionToDelete.key, sessionToDelete.n)
+      if (res?.config) setConfig(res.config)
+      if (res?.mappings) {
+        setEvalCOs(res.mappings)
+        const updatedComp = (res.config?.components || []).find(c => c.key === sessionToDelete.key)
+        setModalInitialSnapshot(JSON.stringify({
+          numEvaluations: updatedComp?.numEvaluations,
+          evalCOs: res.mappings.filter(e => e.componentKey === sessionToDelete.key)
+        }))
+      }
+      setSuccess(res.message || `${sessionToDelete.label} deleted permanently!`)
+      setTimeout(() => setSuccess(''), 3000)
+      setSessionToDelete(null)
+      await loadAll()
+    } catch (err) {
+      setError(err.message || 'Failed to delete session')
+    } finally {
+      setDeletingSession(false)
+    }
+  }
+
+  const getTodayDateStr = () => {
+    const d = new Date()
+    const year = d.getFullYear()
+    const month = String(d.getMonth() + 1).padStart(2, '0')
+    const day = String(d.getDate()).padStart(2, '0')
+    return `${year}-${month}-${day}`
+  }
+
+  // Returns effective default CO for a component: card's comp.co -> session 1's CO -> any session's CO -> CO1
+  const getEffectiveDefaultCO = compKey => {
+    const comp = getComp(compKey)
+    if (comp?.co) return comp.co
+    const first = getEvalCO(compKey, 1)
+    if (first?.co) return first.co
+    const anyWithCO = evalCOs.find(e => e.componentKey === compKey && e.co)
+    if (anyWithCO?.co) return anyWithCO.co
+    return availableCOs[0] || 'CO1'
+  }
+
+  // When adding probable sessions from the main card, they are created INACTIVE
+  const addProbableSession = compKey => {
     const comp = getComp(compKey)
     if (!comp) return
     const newNum = (comp.numEvaluations || 0) + 1
+    const defaultCO = getEffectiveDefaultCO(compKey)
     updateComp(compKey, 'numEvaluations', newNum)
-    setEvalCOs(prev => [...prev, { componentKey: compKey, evaluationNumber: newNum, co: '', isActive: true, date: null, useCustomCriteria: false, rubricCriteria: [] }])
+    setEvalCOs(prev => [
+      ...prev,
+      {
+        componentKey: compKey,
+        evaluationNumber: newNum,
+        co: defaultCO,
+        isActive: false, // Inactive: awaiting teacher activation in class
+        date: null,
+        useCustomCriteria: false,
+        rubricCriteria: []
+      }
+    ])
   }
 
-  const removeLastSession = compKey => {
+  const removeProbableSession = compKey => {
     const comp = getComp(compKey)
     if (!comp || comp.numEvaluations <= 1) return
     const removing = comp.numEvaluations
     updateComp(compKey, 'numEvaluations', removing - 1)
     setEvalCOs(prev => prev.filter(e => !(e.componentKey === compKey && e.evaluationNumber === removing)))
+  }
+
+  // When clicking Next Session / Next Report in the modal:
+  // If an inactive session exists, activate it & set today's date & default CO!
+  // Otherwise, create a new active session with today's date & default CO!
+  const handleNextSession = compKey => {
+    const comp = getComp(compKey)
+    if (!comp) return
+    const numEvals = comp.numEvaluations || 1
+    const todayStr = getTodayDateStr()
+    const defaultCO = getEffectiveDefaultCO(compKey)
+
+    let foundInactiveNum = null
+    for (let s = 1; s <= numEvals; s++) {
+      const ec = getEvalCO(compKey, s)
+      if (ec.isActive !== true) {
+        foundInactiveNum = s
+        break
+      }
+    }
+
+    if (foundInactiveNum !== null) {
+      // Activate this inactive session and auto-assign today's date and default CO if empty
+      setEvalCOs(prev => {
+        const updated = [...prev]
+        const idx = updated.findIndex(e => e.componentKey === compKey && e.evaluationNumber === foundInactiveNum)
+        if (idx >= 0) {
+          updated[idx] = {
+            ...updated[idx],
+            isActive: true,
+            date: updated[idx].date || todayStr,
+            co: updated[idx].co || defaultCO
+          }
+        } else {
+          updated.push({
+            componentKey: compKey,
+            evaluationNumber: foundInactiveNum,
+            co: defaultCO,
+            isActive: true,
+            date: todayStr,
+            useCustomCriteria: false,
+            rubricCriteria: []
+          })
+        }
+        return updated
+      })
+      const label = getSessionLabel(compKey, foundInactiveNum, true)
+      setSuccess(`${label} activated with ${defaultCO} and date ${todayStr}!`)
+      setTimeout(() => setSuccess(''), 2500)
+    } else {
+      // All current sessions are already active: create a brand new active session with today's date and default CO
+      const newNum = numEvals + 1
+      updateComp(compKey, 'numEvaluations', newNum)
+      setEvalCOs(prev => [
+        ...prev,
+        {
+          componentKey: compKey,
+          evaluationNumber: newNum,
+          co: defaultCO,
+          isActive: true,
+          date: todayStr,
+          useCustomCriteria: false,
+          rubricCriteria: []
+        }
+      ])
+      const label = getSessionLabel(compKey, newNum, true)
+      setSuccess(`${label} created & activated with ${defaultCO} and date ${todayStr}!`)
+      setTimeout(() => setSuccess(''), 2500)
+    }
   }
 
   const handleSave = async () => {
@@ -337,6 +768,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
       await apiService.saveLabConfig(offering._id, { components: config.components, totalMarks: 100 })
       await apiService.saveLabEvaluationCO(offering._id, evalCOs)
       setSuccess('Lab assessment config saved!'); setTimeout(() => setSuccess(''), 3000)
+      if (onConfigSaved) onConfigSaved()
     } catch (err) { setError(err.message || 'Failed to save') }
     finally { setSaving(false) }
   }
@@ -466,32 +898,70 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
               {comp.isEnabled && (
                 <div className="p-4 flex flex-col gap-3 flex-1">
 
-                  {/* Marks + sessions + CO row */}
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <div className="flex items-center gap-2">
-                      <label className="text-xs text-gray-500 font-semibold">Max Marks</label>
+                  {/* Marks + sessions + CO row: strictly ONE LINE */}
+                  <div className="flex items-center gap-2 sm:gap-2.5 flex-nowrap pb-0.5">
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <label className="text-xs text-gray-500 font-semibold whitespace-nowrap">Max Marks</label>
                       <input type="number" min="0" max="100" value={comp.maxMarks}
-                        onChange={e => updateComp(key, 'maxMarks', Number(e.target.value))}
-                        className={'w-16 px-2 py-1.5 text-sm font-extrabold border rounded-lg text-center focus:outline-none focus:ring-2 ' + cls.border + ' ' + cls.ring} />
+                        onChange={e => updateCompMaxMarks(key, e.target.value)}
+                        className={'w-14 px-1.5 py-1 text-sm font-extrabold border rounded-lg text-center focus:outline-none focus:ring-2 ' + cls.border + ' ' + cls.ring} />
                     </div>
 
                     {meta.multiEval && (
-                      <div className="flex items-center gap-1.5">
-                        <label className="text-xs text-gray-500 font-semibold">Sessions</label>
-                        <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden">
-                          <button onClick={() => removeLastSession(key)} className="px-2 py-1.5 hover:bg-gray-100 text-gray-500 transition-colors cursor-pointer"><X size={11}/></button>
-                          <span className="px-3 py-1.5 text-sm font-extrabold text-gray-800 border-x border-gray-200">{numEvals}</span>
-                          <button onClick={() => addEvaluationSession(key)} className={'px-2 py-1.5 hover:bg-gray-100 transition-colors cursor-pointer ' + cls.text}><Plus size={11}/></button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <label className="text-xs text-gray-500 font-semibold whitespace-nowrap" title="Estimated number of lab sessions">Probable Sessions</label>
+                        <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden bg-white shadow-2xs">
+                          <button
+                            type="button"
+                            onClick={() => removeProbableSession(key)}
+                            disabled={numEvals <= 1}
+                            className="px-1.5 py-1 hover:bg-gray-100 disabled:opacity-30 text-gray-500 transition-colors cursor-pointer"
+                            title="Decrease probable sessions"
+                          >
+                            <Minus size={11}/>
+                          </button>
+                          <span className="px-2 py-1 text-xs font-extrabold text-gray-800 border-x border-gray-200 min-w-[24px] text-center">{numEvals}</span>
+                          <button
+                            type="button"
+                            onClick={() => addProbableSession(key)}
+                            className={'px-1.5 py-1 hover:bg-gray-100 transition-colors cursor-pointer ' + cls.text}
+                            title="Increase probable sessions (staged as inactive)"
+                          >
+                            <Plus size={11}/>
+                          </button>
                         </div>
-                        {perEvalMax && <span className="text-[11px] text-gray-400">({perEvalMax}/ea)</span>}
+                      </div>
+                    )}
+
+                    {meta.multiEval && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <label className="text-xs text-gray-500 font-semibold whitespace-nowrap" title="Default Course Outcome for sessions">Probable CO</label>
+                        <select
+                          value={comp.co || getEvalCO(key, 1).co || ''}
+                          onChange={e => {
+                            const selectedCo = e.target.value
+                            updateComp(key, 'co', selectedCo)
+                            // Auto-propagate this Probable CO to all sessions of this component
+                            setEvalCOs(prev => prev.map(m => {
+                              if (m.componentKey === key) {
+                                return { ...m, co: selectedCo }
+                              }
+                              return m
+                            }))
+                          }}
+                          className={'text-xs font-bold border rounded-lg px-2 py-1 focus:outline-none focus:ring-2 bg-white ' + cls.border + ' ' + cls.ring + (comp.co || getEvalCO(key, 1).co ? ' text-gray-800' : ' text-gray-400')}
+                        >
+                          <option value="">— Select CO —</option>
+                          {availableCOs.map(co => <option key={co} value={co}>{co}</option>)}
+                        </select>
                       </div>
                     )}
 
                     {!meta.multiEval && key !== 'attendance' && (
-                      <div className="flex items-center gap-2">
-                        <label className="text-xs text-gray-500 font-semibold">CO</label>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <label className="text-xs text-gray-500 font-semibold whitespace-nowrap">CO</label>
                         <select value={comp.co || ''} onChange={e => updateComp(key, 'co', e.target.value)}
-                          className={'text-xs font-bold border rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 ' + cls.border + ' ' + cls.ring}>
+                          className={'text-xs font-bold border rounded-lg px-2 py-1 focus:outline-none focus:ring-2 ' + cls.border + ' ' + cls.ring}>
                           <option value="">— None —</option>
                           {availableCOs.map(co => <option key={co} value={co}>{co}</option>)}
                         </select>
@@ -518,33 +988,58 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                   {meta.multiEval && isRubric && (
                     <div className="border border-dashed border-gray-200 rounded-xl p-3 space-y-2 bg-gray-50/60">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-gray-700">Default Rubric Criteria</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-gray-700">Default Rubric Criteria</span>
+                          {(() => {
+                            const crList = comp.rubricCriteria || []
+                            if (crList.length === 0) return null
+                            const totalW = crList.reduce((s, c) => s + (Number(c.weight) || 0), 0)
+                            const isBalanced = totalW === 100
+                            return (
+                              <div className="flex items-center gap-1.5">
+                                <span className={'text-[10px] font-extrabold px-1.5 py-0.5 rounded-md border ' + (isBalanced ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200')}>
+                                  {isBalanced ? '✓ 100%' : `${totalW}%`}
+                                </span>
+                                {!isBalanced && (
+                                  <button
+                                    type="button"
+                                    onClick={() => autoBalanceRubricCrit(key)}
+                                    className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold underline cursor-pointer"
+                                    title="Auto-balance weights to strictly 100%"
+                                  >
+                                    Balance
+                                  </button>
+                                )}
+                              </div>
+                            )
+                          })()}
+                        </div>
                         <button onClick={() => addRubricCrit(key)}
                           className={'text-[10px] font-bold px-2 py-1 rounded-lg flex items-center gap-1 cursor-pointer ' + cls.badgeBg + ' ' + cls.text}>
                           <Plus size={10}/> Add
                         </button>
                       </div>
                       {(comp.rubricCriteria || []).length === 0 && (
-                        <button onClick={() => updateComp(key, 'rubricCriteria', [...DEFAULT_CRITERIA])}
+                        <button onClick={() => updateComp(key, 'rubricCriteria', getDefaultCriteriaForComponent(key, comp))}
                           className="w-full text-xs text-gray-400 hover:text-indigo-600 py-1.5 border border-dashed border-gray-200 rounded-lg transition-colors cursor-pointer">
                           + Load default criteria (40/30/30)
                         </button>
                       )}
                       {(comp.rubricCriteria || []).map((cr, ci) => (
-                        <div key={ci} className="flex items-center gap-2 bg-white rounded-lg p-2 border border-gray-100">
+                        <div key={ci} className="flex items-center gap-2 bg-white rounded-lg p-2 border border-gray-100 shadow-2xs">
                           <input type="text" value={cr.name} placeholder="Criterion"
                             onChange={e => updateRubricCrit(key, ci, 'name', e.target.value)}
                             className="flex-1 px-2 py-1 text-xs font-semibold border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-200"/>
                           <input type="number" min="0" max="100" value={cr.weight}
-                            onChange={e => updateRubricCrit(key, ci, 'weight', Number(e.target.value))}
+                            onChange={e => updateRubricCrit(key, ci, 'weight', e.target.value)}
                             className="w-12 px-1 py-1 text-xs font-bold border border-gray-200 rounded text-center focus:outline-none"/>
-                          <span className="text-[10px] text-gray-400">%</span>
+                          <span className="text-[10px] text-gray-400 font-bold">%</span>
                           <input type="number" min="0" max="100" value={cr.maxScore}
-                            onChange={e => updateRubricCrit(key, ci, 'maxScore', Number(e.target.value))}
+                            onChange={e => updateRubricCrit(key, ci, 'maxScore', e.target.value)}
                             className="w-12 px-1 py-1 text-xs font-bold border border-gray-200 rounded text-center focus:outline-none"/>
-                          <span className="text-[10px] text-gray-400">pts</span>
-                          <button onClick={() => removeRubricCrit(key, ci)} className="text-red-400 hover:text-red-600 p-1 rounded cursor-pointer">
-                            <Trash2 size={11}/>
+                          <span className="text-[10px] text-gray-400 font-bold">pts</span>
+                          <button onClick={() => removeRubricCrit(key, ci)} className="text-gray-400 hover:text-red-600 p-1 rounded cursor-pointer transition-colors" title="Delete criterion">
+                            <Trash2 size={12}/>
                           </button>
                         </div>
                       ))}
@@ -552,8 +1047,8 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                   )}
 
                   {/* Action buttons */}
-                  <div className="flex items-center gap-2 mt-auto pt-2 flex-wrap border-t border-gray-100">
-                    {meta.hasQP && (
+                  <div className="flex items-center justify-between gap-2 mt-auto pt-2.5 flex-wrap border-t border-gray-100">
+                    {meta.hasQP && !meta.multiEval && (
                       <button onClick={() => handleOpenQP(key, null)}
                         className={'flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors hover:opacity-80 cursor-pointer ' + cls.border + ' ' + cls.text + ' ' + cls.bg}>
                         <FileText size={13}/>
@@ -561,11 +1056,23 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                       </button>
                     )}
                     {meta.multiEval && (
-                      <button onClick={() => setModalEvalKey(key)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border border-gray-200 text-gray-700 bg-gray-50 hover:bg-gray-100 transition-colors cursor-pointer">
-                        <Calendar size={13}/>
-                        CO Mapping
-                      </button>
+                      <>
+                        <button onClick={() => handleOpenModal(key)}
+                          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border border-gray-200 text-gray-700 bg-gray-50 hover:bg-gray-100 transition-colors cursor-pointer">
+                          <Calendar size={13}/>
+                          {key === 'cpe' ? 'Evaluation Details' : 'Report Details'}
+                        </button>
+
+                        <label className={'flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-all cursor-pointer text-xs font-bold select-none ' + (comp.isCompleted ? 'bg-emerald-50 text-emerald-800 border-emerald-300 shadow-2xs' : 'bg-gray-50 text-gray-500 border-gray-200 hover:bg-gray-100')}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(comp.isCompleted)}
+                            onChange={e => updateComp(key, 'isCompleted', e.target.checked)}
+                            className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                          />
+                          <span>{comp.isCompleted ? '✓ Completed' : 'Mark as Completed'}</span>
+                        </label>
+                      </>
                     )}
                   </div>
                 </div>
@@ -629,7 +1136,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
           return (
             <div
               className="fixed inset-0 z-[99999] flex items-center justify-center p-3 sm:p-6 bg-black/65 backdrop-blur-xs animate-fadeIn"
-              onClick={handleSaveAndCloseModal}
+              onClick={handleRequestCloseModal}
             >
               <div
                 className="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden animate-scaleUp"
@@ -685,8 +1192,9 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                     )}
                     <button
                       type="button"
-                      onClick={handleSaveAndCloseModal}
+                      onClick={handleRequestCloseModal}
                       className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-white rounded-xl transition-all cursor-pointer ml-1"
+                      title="Close"
                     >
                       <X size={20} />
                     </button>
@@ -757,7 +1265,18 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                           {isRubric && (
                             <button
                               type="button"
-                              onClick={() => updateEvalCO(key, n, 'useCustomCriteria', !ec.useCustomCriteria)}
+                              onClick={() => {
+                                const willEnable = !ec.useCustomCriteria
+                                if (willEnable) {
+                                  const currentCr = ec.rubricCriteria || []
+                                  const hasLegacy = currentCr.some(c => c.name === 'Problem Analysis' || c.name === 'Pseudo-code')
+                                  if (currentCr.length === 0 || hasLegacy) {
+                                    const fresh = getDefaultCriteriaForComponent(key, comp)
+                                    updateEvalCO(key, n, 'rubricCriteria', fresh)
+                                  }
+                                }
+                                updateEvalCO(key, n, 'useCustomCriteria', willEnable)
+                              }}
                               className={'text-xs font-bold px-3 py-1.5 rounded-lg border transition-colors cursor-pointer ' + (hasCustom ? 'bg-teal-50 text-teal-700 border-teal-200 hover:bg-teal-100' : 'bg-gray-100 text-gray-600 border-gray-200 hover:bg-gray-200')}
                             >
                               {hasCustom ? '✎ Custom Rubric' : 'Use Default Rubric'}
@@ -769,27 +1288,81 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                             <input
                               type="checkbox"
                               checked={isActive}
-                              onChange={e => updateEvalCO(key, n, 'isActive', e.target.checked)}
+                              onChange={e => {
+                                const willBeActive = e.target.checked
+                                updateEvalCO(key, n, 'isActive', willBeActive)
+                                if (willBeActive) {
+                                  if (!ec.date) {
+                                    updateEvalCO(key, n, 'date', getTodayDateStr())
+                                  }
+                                  if (!ec.co) {
+                                    updateEvalCO(key, n, 'co', getEffectiveDefaultCO(key))
+                                  }
+                                }
+                              }}
                               className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
                             />
                             <span className="text-xs font-bold">{isActive ? 'Active' : 'Inactive'}</span>
                           </label>
+
+                          {/* Individual Session Delete Button */}
+                          {numEvals > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setSessionToDelete({ key, n, label })}
+                              className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg border border-transparent hover:border-red-200 transition-all cursor-pointer"
+                              title={`Delete ${label}`}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
                         </div>
 
                         {/* Custom Rubrics Section */}
                         {isRubric && ec.useCustomCriteria && (
                           <div className="mt-3 pt-3 border-t border-gray-100 space-y-2 bg-gray-50/70 p-3 rounded-xl border border-gray-200/60">
                             <div className="flex items-center justify-between mb-1">
-                              <span className="text-xs font-bold text-gray-700">Custom Criteria for {label}</span>
-                              {(ec.rubricCriteria || []).length === 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => updateEvalCO(key, n, 'rubricCriteria', [...DEFAULT_CRITERIA])}
-                                  className="text-xs text-teal-600 hover:text-teal-700 font-semibold border border-dashed border-teal-300 rounded-lg px-2.5 py-1 bg-white hover:bg-teal-50 transition-colors cursor-pointer"
-                                >
-                                  + Load default criteria (40% / 30% / 30%)
-                                </button>
-                              )}
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-bold text-gray-700">Custom Criteria for {label}</span>
+                                {(() => {
+                                  const crList = ec.rubricCriteria || []
+                                  if (crList.length === 0) return null
+                                  const totalW = crList.reduce((s, c) => s + (Number(c.weight) || 0), 0)
+                                  const isBalanced = totalW === 100
+                                  return (
+                                    <div className="flex items-center gap-1.5">
+                                      <span className={'text-[10px] font-extrabold px-1.5 py-0.5 rounded-md border ' + (isBalanced ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200')}>
+                                        {isBalanced ? '✓ 100%' : `${totalW}%`}
+                                      </span>
+                                      {!isBalanced && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const balanced = balanceCriteriaWeights(ec.rubricCriteria, comp?.maxMarks || 100)
+                                            updateEvalCO(key, n, 'rubricCriteria', balanced)
+                                          }}
+                                          className="text-[10px] text-teal-700 hover:text-teal-900 font-bold underline cursor-pointer"
+                                          title="Auto-balance weights to strictly 100%"
+                                        >
+                                          Balance
+                                        </button>
+                                      )}
+                                    </div>
+                                  )
+                                })()}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const fresh = getDefaultCriteriaForComponent(key, comp)
+                                  updateEvalCO(key, n, 'rubricCriteria', fresh)
+                                }}
+                                className="text-xs text-teal-700 hover:text-teal-900 font-semibold border border-dashed border-teal-300 rounded-lg px-2.5 py-1 bg-white hover:bg-teal-50 transition-colors cursor-pointer flex items-center gap-1 shadow-xs"
+                                title="Reset this session's criteria to match current Default Rubric"
+                              >
+                                <RotateCcw size={11} />
+                                <span>Reset to Default Rubric</span>
+                              </button>
                             </div>
                             {(ec.rubricCriteria || []).map((cr, ci) => (
                               <div key={ci} className="flex items-center gap-2 bg-white border border-gray-200 rounded-lg p-2 shadow-xs">
@@ -798,9 +1371,8 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                                   value={cr.name}
                                   placeholder="Criterion name"
                                   onChange={e => {
-                                    const u = [...(ec.rubricCriteria || [])];
-                                    u[ci] = { ...u[ci], name: e.target.value };
-                                    updateEvalCO(key, n, 'rubricCriteria', u);
+                                    const u = smartUpdateCriterion(ec.rubricCriteria, ci, 'name', e.target.value, comp?.maxMarks || 100)
+                                    updateEvalCO(key, n, 'rubricCriteria', u)
                                   }}
                                   className="flex-1 px-2 py-1 text-xs font-semibold border border-gray-200 rounded focus:outline-none"
                                 />
@@ -810,9 +1382,8 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                                   max="100"
                                   value={cr.weight}
                                   onChange={e => {
-                                    const u = [...(ec.rubricCriteria || [])];
-                                    u[ci] = { ...u[ci], weight: Number(e.target.value) };
-                                    updateEvalCO(key, n, 'rubricCriteria', u);
+                                    const u = smartUpdateCriterion(ec.rubricCriteria, ci, 'weight', e.target.value, comp?.maxMarks || 100)
+                                    updateEvalCO(key, n, 'rubricCriteria', u)
                                   }}
                                   className="w-14 px-1 py-1 text-xs font-bold border border-gray-200 rounded text-center focus:outline-none"
                                 />
@@ -823,9 +1394,8 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                                   max="100"
                                   value={cr.maxScore}
                                   onChange={e => {
-                                    const u = [...(ec.rubricCriteria || [])];
-                                    u[ci] = { ...u[ci], maxScore: Number(e.target.value) };
-                                    updateEvalCO(key, n, 'rubricCriteria', u);
+                                    const u = smartUpdateCriterion(ec.rubricCriteria, ci, 'maxScore', e.target.value, comp?.maxMarks || 100)
+                                    updateEvalCO(key, n, 'rubricCriteria', u)
                                   }}
                                   className="w-14 px-1 py-1 text-xs font-bold border border-gray-200 rounded text-center focus:outline-none"
                                 />
@@ -833,10 +1403,11 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    const u = (ec.rubricCriteria || []).filter((_, i) => i !== ci);
-                                    updateEvalCO(key, n, 'rubricCriteria', u);
+                                    const u = smartRemoveCriterion(ec.rubricCriteria, ci, comp?.maxMarks || 100)
+                                    updateEvalCO(key, n, 'rubricCriteria', u)
                                   }}
-                                  className="text-red-400 hover:text-red-600 p-1 rounded cursor-pointer"
+                                  className="text-red-400 hover:text-red-600 p-1 rounded cursor-pointer transition-colors"
+                                  title="Delete criterion"
                                 >
                                   <Trash2 size={13} />
                                 </button>
@@ -845,8 +1416,8 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                             <button
                               type="button"
                               onClick={() => {
-                                const u = [...(ec.rubricCriteria || []), { name: 'New Criterion', weight: 10, maxScore: 2 }];
-                                updateEvalCO(key, n, 'rubricCriteria', u);
+                                const u = smartAddCriterion(ec.rubricCriteria, comp?.maxMarks || 100)
+                                updateEvalCO(key, n, 'rubricCriteria', u)
                               }}
                               className="text-xs font-semibold text-gray-500 hover:text-gray-800 flex items-center gap-1 pt-1 cursor-pointer"
                             >
@@ -860,24 +1431,27 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                 </div>
 
                 {/* Modal Footer */}
-                <div className="px-6 py-3.5 bg-gray-50 border-t border-gray-200 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="px-6 py-3.5 bg-gray-50 border-t border-gray-200 flex items-center justify-between flex-wrap gap-3">
+                  <div className="flex items-center gap-3">
                     <button
                       type="button"
-                      onClick={() => addEvaluationSession(key)}
-                      className={'text-xs font-bold flex items-center gap-1.5 px-3.5 py-2 rounded-xl border transition-colors cursor-pointer ' + cls.border + ' ' + cls.text + ' ' + cls.bg}
+                      onClick={() => handleNextSession(key)}
+                      className={'text-xs font-bold flex items-center gap-1.5 px-4 py-2 rounded-xl border transition-colors cursor-pointer shadow-2xs hover:opacity-90 ' + cls.border + ' ' + cls.text + ' ' + cls.bg}
+                      title={key === 'labReport' ? 'Activate or create next report with today\'s date' : 'Activate or create next session with today\'s date'}
                     >
-                      <Plus size={13}/> Add Session
+                      <Plus size={13}/>
+                      <span>{key === 'labReport' ? 'Next Report' : 'Next Session'}</span>
                     </button>
-                    {numEvals > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => removeLastSession(key)}
-                        className="text-xs font-bold text-red-600 hover:text-red-800 flex items-center gap-1 px-3.5 py-2 rounded-xl border border-red-200 hover:bg-red-50 transition-colors cursor-pointer"
-                      >
-                        <X size={13}/> Remove Last
-                      </button>
-                    )}
+
+                    <label className={'flex items-center gap-1.5 px-3 py-1.5 rounded-xl border transition-all cursor-pointer text-xs font-bold select-none ' + (comp.isCompleted ? 'bg-emerald-50 text-emerald-800 border-emerald-300 shadow-2xs' : 'bg-white text-gray-500 border-gray-300 hover:bg-gray-100')}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(comp.isCompleted)}
+                        onChange={e => updateComp(key, 'isCompleted', e.target.checked)}
+                        className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                      />
+                      <span>{comp.isCompleted ? '✓ Evaluation Completed' : 'Mark as Completed'}</span>
+                    </label>
                   </div>
                   <div className="flex items-center gap-3">
                     <button
@@ -892,6 +1466,111 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                   </div>
                 </div>
               </div>
+
+              {/* Delete Session Confirmation Dialog */}
+              {sessionToDelete && (
+                <div
+                  className="fixed inset-0 z-[100000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs animate-fadeIn"
+                  onClick={() => !deletingSession && setSessionToDelete(null)}
+                >
+                  <div
+                    className="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-md w-full p-6 space-y-4 animate-scaleUp"
+                    onClick={e => e.stopPropagation()}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-11 h-11 rounded-full bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                        <Trash2 size={22} />
+                      </div>
+                      <div>
+                        <h4 className="text-base font-extrabold text-gray-900">
+                          Delete {sessionToDelete.label}?
+                        </h4>
+                        <p className="text-xs text-gray-500 mt-0.5">Permanent Deletion Confirmation</p>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-gray-600 leading-relaxed bg-red-50/60 p-3 rounded-xl border border-red-100">
+                      Are you sure you want to permanently delete <span className="font-bold text-red-700">{sessionToDelete.label}</span>? 
+                      All student marks, configurations, rubrics, and question papers for this session will be <span className="font-bold text-red-700">permanently deleted from the database</span>.
+                    </p>
+
+                    <div className="flex items-center justify-end gap-2.5 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setSessionToDelete(null)}
+                        disabled={deletingSession}
+                        className="px-4 py-2 text-xs font-bold text-gray-700 hover:bg-gray-100 rounded-xl transition-colors cursor-pointer border border-gray-200"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleConfirmDeleteSession}
+                        disabled={deletingSession}
+                        className="flex items-center gap-1.5 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold shadow transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        {deletingSession ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                        <span>{deletingSession ? 'Deleting...' : 'Yes, Delete'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Unsaved Changes Confirmation Dialog */}
+              {showUnsavedConfirm && (
+                <div
+                  className="fixed inset-0 z-[100000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs animate-fadeIn"
+                  onClick={() => setShowUnsavedConfirm(false)}
+                >
+                  <div
+                    className="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-md w-full p-6 space-y-4 animate-scaleUp"
+                    onClick={e => e.stopPropagation()}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-11 h-11 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                        <AlertCircle size={22} />
+                      </div>
+                      <div>
+                        <h4 className="text-base font-extrabold text-gray-900">
+                          Unsaved Changes
+                        </h4>
+                        <p className="text-xs text-gray-500 mt-0.5">Session settings have been modified</p>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-gray-600 leading-relaxed bg-amber-50/60 p-3 rounded-xl border border-amber-100">
+                      You have unsaved changes in this session configuration. Do you want to save them before closing, or discard your modifications?
+                    </p>
+
+                    <div className="flex items-center justify-end gap-2 pt-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setShowUnsavedConfirm(false)}
+                        className="px-3.5 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl transition-colors cursor-pointer border border-gray-200"
+                      >
+                        Keep Editing
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDiscardAndClose}
+                        className="px-3.5 py-2 text-xs font-bold text-red-600 hover:bg-red-50 rounded-xl transition-colors cursor-pointer border border-red-200"
+                      >
+                        Discard Changes
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveAndCloseModal}
+                        disabled={saving}
+                        className="flex items-center gap-1.5 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold shadow transition-all cursor-pointer"
+                      >
+                        {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+                        <span>Save & Close</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )
         })(),

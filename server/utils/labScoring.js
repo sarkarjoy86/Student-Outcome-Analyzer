@@ -17,23 +17,23 @@
 export function computeEvalScaledScore(evalScore, component) {
   if (!evalScore || evalScore.isAbsent) return 0
 
-  const { maxMarks, numEvaluations, rubricCriteria, scoringMode } = component
-  const perEvalMax = maxMarks / numEvaluations
+  const { maxMarks, rubricCriteria, scoringMode } = component
+  // Each evaluation session is scored out of component maxMarks (e.g. 20 for CPE, 10 for Lab Report)
+  const evalMax = maxMarks || 20
 
   let rawScore = 0
   if (scoringMode === 'rubric' && rubricCriteria && rubricCriteria.length > 0) {
     // Sum of criterion scores (each criterion has its own maxScore)
     const totalCriterionMax = rubricCriteria.reduce((s, c) => s + c.maxScore, 0)
-    rawScore = evalScore.totalScore || 0
-    // Scale to perEvalMax
+    rawScore = Number(evalScore.totalScore) || 0
+    // Scale to evalMax
     return totalCriterionMax > 0
-      ? Math.min((rawScore / totalCriterionMax) * perEvalMax, perEvalMax)
+      ? Math.min((rawScore / totalCriterionMax) * evalMax, evalMax)
       : 0
   } else {
-    // Unified: teacher enters score out of some max (we store as-is, scale to perEvalMax)
-    rawScore = evalScore.totalScore || 0
-    // If teacher enters out of perEvalMax directly, no scaling needed
-    return Math.min(rawScore, perEvalMax)
+    // Unified/Direct: teacher enters score out of evalMax directly
+    rawScore = Number(evalScore.totalScore) || 0
+    return Math.min(rawScore, evalMax)
   }
 }
 
@@ -41,7 +41,7 @@ export function computeEvalScaledScore(evalScore, component) {
  * Compute the final scaled score for a component for one student.
  *
  * For simple components (directScore): just return Math.min(directScore, maxMarks)
- * For CPE/Lab Report: sum of best-N or all evaluation scaled scores
+ * For CPE/Lab Report: AVERAGE of all active evaluations (each evaluated out of maxMarks, averaged to maxMarks)
  *
  * @param {Object} componentScore - { componentKey, directScore, evaluationScores[] }
  * @param {Object} componentConfig - from LabAssessmentConfig
@@ -50,20 +50,25 @@ export function computeEvalScaledScore(evalScore, component) {
 export function computeComponentScaledScore(componentScore, componentConfig) {
   if (!componentScore || !componentConfig) return 0
 
-  const { maxMarks, numEvaluations } = componentConfig
+  const { maxMarks } = componentConfig
 
   // Simple components
   if (componentScore.directScore !== null && componentScore.directScore !== undefined) {
     return Math.min(Number(componentScore.directScore) || 0, maxMarks)
   }
 
-  // CPE / Lab Report — sum all active evaluations' scaled scores
+  // CPE / Lab Report — Average of active evaluations
   const evals = componentScore.evaluationScores || []
+  if (evals.length === 0) return 0
+
   let total = 0
   evals.forEach(ev => {
-    total += computeEvalScaledScore(ev, componentConfig)
+    const s = computeEvalScaledScore(ev, componentConfig)
+    ev.scaledScore = s
+    total += s
   })
-  return Math.min(total, maxMarks)
+  const avg = total / evals.length
+  return Math.min(Math.round(avg * 100) / 100, maxMarks)
 }
 
 /**
