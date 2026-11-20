@@ -6168,24 +6168,47 @@ Equation description: "${aiEquationPrompt}"`
     loadPaperData()
   }, [assessment])
 
-  // Fullscreen: ESC key handler + body scroll lock
+  // Determine if any modal or popup dialog is open to lock background scrolling
+  const isAnyModalOpen = Boolean(
+    showPaperStructureModal ||
+    showQuestionGenModal ||
+    showTableGenModal ||
+    showEquationModal ||
+    showAiEquationModal ||
+    showGraphGenModal ||
+    showCodeSnippetModal ||
+    aiPreview ||
+    showTableDesignModal ||
+    showEditHeaderModal ||
+    showRubricsConfirmModal ||
+    showNotesModal ||
+    showBlobWarning ||
+    showAllSuggestions
+  )
+
+  // Fullscreen: ESC key handler
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && isFullscreen) {
+      if (e.key === 'Escape' && isFullscreen && !isAnyModalOpen) {
         setIsFullscreen(false)
       }
     }
-    if (isFullscreen) {
-      document.body.style.overflow = 'hidden'
-      document.addEventListener('keydown', handleKeyDown)
-    } else {
-      document.body.style.overflow = ''
-    }
+    document.addEventListener('keydown', handleKeyDown)
     return () => {
-      document.body.style.overflow = ''
       document.removeEventListener('keydown', handleKeyDown)
     }
-  }, [isFullscreen])
+  }, [isFullscreen, isAnyModalOpen])
+
+  // Body scroll lock for Fullscreen & all Modals (prevents background scrolling during wheel scroll)
+  useEffect(() => {
+    if (isFullscreen || isAnyModalOpen) {
+      const prevOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+      return () => {
+        document.body.style.overflow = prevOverflow
+      }
+    }
+  }, [isFullscreen, isAnyModalOpen])
 
   // Close AI menus when clicking outside
   useEffect(() => {

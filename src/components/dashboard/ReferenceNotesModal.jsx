@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Upload,
@@ -481,6 +482,17 @@ export default function ReferenceNotesModal({
   const fileInputRef = useRef(null);
   const docxPreviewContainerRef = useRef(null);
 
+  // Background scroll lock when Reference Notes Modal is open
+  useEffect(() => {
+    if (isOpen) {
+      const prevOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      return () => {
+        document.body.style.overflow = prevOverflow;
+      };
+    }
+  }, [isOpen]);
+
   // Fetch status whenever modal opens or courseId changes
   useEffect(() => {
     if (isOpen && courseId) {
@@ -800,9 +812,9 @@ export default function ReferenceNotesModal({
     chunk.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[9999999] flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl shadow-2xl border border-gray-150 max-w-4xl w-full flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+  const modalContent = (
+    <div className="fixed inset-0 bg-black/60 backdrop-blur-2xs z-[100000] flex items-center justify-center p-4 animate-fadeIn overscroll-contain">
+      <div className="bg-white rounded-3xl shadow-2xl border border-gray-150 max-w-4xl w-full flex flex-col max-h-[92vh] overflow-hidden animate-scaleUp">
         
         {/* Header */}
         <div className="px-6 py-5 border-b border-gray-150 flex items-center justify-between bg-gradient-to-r from-emerald-50/50 via-white to-teal-50/30">
@@ -1345,4 +1357,6 @@ export default function ReferenceNotesModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

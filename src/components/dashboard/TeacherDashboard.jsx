@@ -939,17 +939,19 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
   const [marksEntryMode, setMarksEntryMode] = useState('total') // 'total' or 'perQuestion'
   const [theoryTransferModal, setTheoryTransferModal] = useState(null)
   const [transferringTheoryMarks, setTransferringTheoryMarks] = useState(false)
+  const [deleteAssessmentModal, setDeleteAssessmentModal] = useState(null)
+  const [deletingAssessment, setDeletingAssessment] = useState(false)
 
-  // Background Scroll Lock when Create Assessment Modal or Theory Transfer Modal is open
+  // Background Scroll Lock when Create Assessment Modal, Theory Transfer Modal, or Delete Assessment Modal is open
   useEffect(() => {
-    if (showCreateDialog || theoryTransferModal) {
+    if (showCreateDialog || theoryTransferModal || deleteAssessmentModal) {
       const prevOverflow = document.body.style.overflow
       document.body.style.overflow = 'hidden'
       return () => {
         document.body.style.overflow = prevOverflow
       }
     }
-  }, [showCreateDialog, theoryTransferModal])
+  }, [showCreateDialog, theoryTransferModal, deleteAssessmentModal])
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -2546,17 +2548,29 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
     }
   }
 
-  // Delete assessment
-  const handleDeleteAssessment = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this assessment? All associated question papers, metadata, and student marks will be lost.')) {
-      return
-    }
+  // Open Delete Confirmation Modal for Theory Assessment
+  const handleOpenDeleteModal = (assessment) => {
+    if (!assessment) return
+    const marksCount = getStudentMarksCountForAssessment(assessment._id)
+    setDeleteAssessmentModal({
+      assessment,
+      marksCount
+    })
+  }
+
+  // Confirm and execute Assessment Deletion
+  const handleConfirmDeleteAssessment = async () => {
+    if (!deleteAssessmentModal?.assessment) return
+    const id = deleteAssessmentModal.assessment._id
+    setDeletingAssessment(true)
     try {
       await apiService.deleteAssessment(id)
-      alert('Assessment deleted successfully.')
+      setDeleteAssessmentModal(null)
       loadAllData()
     } catch (err) {
       alert('Failed to delete assessment: ' + err.message)
+    } finally {
+      setDeletingAssessment(false)
     }
   }
 
@@ -4274,11 +4288,12 @@ function EditorLoadingFallback() {
                               </button>
                             )}
                             <button
-                              onClick={() => handleDeleteAssessment(a._id)}
-                              className="p-1.5 hover:bg-red-50 text-red-600 rounded-lg border border-transparent hover:border-red-200 transition-all"
-                              title="Delete Assessment"
+                              type="button"
+                              onClick={() => handleOpenDeleteModal(a)}
+                              className="p-1.5 hover:bg-red-50 text-red-600 rounded-lg border border-transparent hover:border-red-200 transition-all cursor-pointer group hover:scale-110 active:scale-95 shadow-2xs"
+                              title={`Delete ${a.name}`}
                             >
-                              <Trash2 size={16} />
+                              <Trash2 size={16} className="group-hover:rotate-12 group-hover:scale-110 transition-transform duration-200" />
                             </button>
                           </div>
                         </div>
@@ -4867,6 +4882,118 @@ function EditorLoadingFallback() {
                             <ArrowRightLeft size={14} />
                           )}
                           <span>{transferringTheoryMarks ? 'Transferring Marks...' : 'Confirm & Transfer Marks'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })(),
+              document.body
+            )}
+
+            {/* Theory Assessment Delete Confirmation Modal */}
+            {deleteAssessmentModal && typeof document !== 'undefined' && createPortal(
+              (() => {
+                const assessment = deleteAssessmentModal.assessment
+                const marksCount = deleteAssessmentModal.marksCount || 0
+                return (
+                  <div className="fixed inset-0 bg-black/60 backdrop-blur-2xs z-[100000] flex items-center justify-center p-4 animate-fadeIn overscroll-contain">
+                    <div className="bg-white rounded-3xl shadow-2xl border border-red-200 max-w-md w-full overflow-hidden animate-scaleUp">
+                      {/* Header */}
+                      <div className="bg-gradient-to-r from-red-600 to-rose-600 text-white px-6 py-5 flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-2xl bg-white/20 flex items-center justify-center shadow-inner">
+                            <Trash2 size={20} className="text-white" />
+                          </div>
+                          <div>
+                            <h3 className="text-base font-bold text-white leading-tight">Delete Assessment</h3>
+                            <p className="text-xs text-red-100 font-medium">Permanently remove assessment & data</p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => !deletingAssessment && setDeleteAssessmentModal(null)}
+                          disabled={deletingAssessment}
+                          className="p-1.5 hover:bg-white/20 rounded-xl text-white/80 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <X size={18} />
+                        </button>
+                      </div>
+
+                      {/* Body */}
+                      <div className="p-6 space-y-4">
+                        {/* Target Assessment Info Card */}
+                        <div className="p-3.5 bg-gray-50 border border-gray-200 rounded-2xl flex items-center justify-between">
+                          <div>
+                            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Assessment Name</p>
+                            <h4 className="text-base font-extrabold text-gray-800 mt-0.5">{assessment?.name}</h4>
+                            <p className="text-xs text-gray-500 font-medium">Type: <span className="font-semibold text-gray-700">{assessment?.type}</span></p>
+                          </div>
+                          <div className="text-right">
+                            <span className="inline-block px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 rounded-xl text-xs font-black">
+                              Max {assessment?.maxMarks || 0} Marks
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Warning Message based on student marks entered */}
+                        {marksCount > 0 ? (
+                          <div className="p-4 bg-amber-50/80 border border-amber-300 rounded-2xl space-y-2">
+                            <div className="flex items-start gap-2.5">
+                              <AlertTriangle size={18} className="text-amber-600 shrink-0 mt-0.5" />
+                              <div>
+                                <p className="text-xs font-bold text-amber-900">
+                                  {marksCount} student(s) currently have marks entered!
+                                </p>
+                                <p className="text-[11.5px] text-amber-800 leading-relaxed mt-1">
+                                  If you proceed, <strong>all recorded student marks</strong>, associated question papers, questions, and metadata will be <strong>permanently deleted from the database</strong>. Attainment calculations will also be updated.
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="p-4 bg-red-50/70 border border-red-200 rounded-2xl space-y-2">
+                            <div className="flex items-start gap-2.5">
+                              <AlertCircle size={18} className="text-red-600 shrink-0 mt-0.5" />
+                              <div>
+                                <p className="text-xs font-bold text-red-900">
+                                  No student marks entered yet.
+                                </p>
+                                <p className="text-[11.5px] text-red-800 leading-relaxed mt-1">
+                                  Deleting this assessment will permanently remove its question paper, individual questions, and metadata from the database.
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        <p className="text-[11px] font-semibold text-gray-500 text-center">
+                          Are you sure you want to delete this assessment? This action cannot be undone.
+                        </p>
+                      </div>
+
+                      {/* Footer Buttons */}
+                      <div className="px-6 py-4 bg-gray-50 border-t border-gray-150 flex items-center justify-end gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setDeleteAssessmentModal(null)}
+                          disabled={deletingAssessment}
+                          className="px-4 py-2 border border-gray-300 hover:bg-gray-100 text-gray-700 text-xs font-bold rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleConfirmDeleteAssessment}
+                          disabled={deletingAssessment}
+                          className="flex items-center gap-2 px-5 py-2.5 bg-red-600 hover:bg-red-700 active:scale-95 text-white text-xs font-extrabold rounded-xl shadow-md shadow-red-500/20 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          {deletingAssessment ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <Trash2 size={14} />
+                          )}
+                          <span>{deletingAssessment ? 'Deleting...' : 'Yes, Delete Assessment'}</span>
                         </button>
                       </div>
                     </div>
