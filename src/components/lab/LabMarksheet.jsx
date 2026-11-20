@@ -7,14 +7,18 @@ import {
 } from 'lucide-react'
 
 const COMPONENT_LABELS = {
-  cpe:        'CPE',
-  labReport:  'Lab Report',
-  labFinal:   'Lab Final',
-  midQuiz:    'Mid/Quiz',
-  viva:       'Viva',
-  attendance: 'Attendance',
-  assignment: 'Assignment',
-  project:    'Project',
+  cpe:           'CPE',
+  labReport:     'Lab Report',
+  labFinal:      'Lab Final',
+  midTerm:       'Mid Term',
+  quiz:          'Quiz',
+  midQuiz:       'Mid/Quiz',
+  viva:          'Viva',
+  presentation:  'Presentation',
+  attendance:    'Attendance',
+  assignment:    'Assignment',
+  project:       'Project / Thesis',
+  projectReport: 'Project Report',
 }
 
 const GRADE_TABLE = [

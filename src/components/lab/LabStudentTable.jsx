@@ -110,16 +110,24 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
     switch (compKey) {
       case 'labFinal':
         return 'w-[125px] min-w-[110px]'
+      case 'midTerm':
+        return 'w-[115px] min-w-[105px]'
+      case 'quiz':
+        return 'w-[105px] min-w-[95px]'
       case 'midQuiz':
         return 'w-[115px] min-w-[105px]'
       case 'viva':
         return 'w-[105px] min-w-[95px]'
+      case 'presentation':
+        return 'w-[115px] min-w-[105px]'
       case 'attendance':
         return 'w-[105px] min-w-[95px]'
       case 'assignment':
         return 'w-[115px] min-w-[105px]'
       case 'project':
-        return 'w-[120px] min-w-[110px]'
+        return 'w-[125px] min-w-[115px]'
+      case 'projectReport':
+        return 'w-[130px] min-w-[115px]'
       case 'cpe':
         return 'w-[110px] min-w-[95px]'
       case 'labReport':

@@ -2,7 +2,10 @@ import { useState, useEffect, useMemo } from 'react'
 import { apiService } from '../../services/apiService'
 import { Save, Loader2, AlertCircle, CheckCircle2, AlertTriangle } from 'lucide-react'
 
-const SIMPLE_COMPONENTS = ['labFinal', 'midQuiz', 'viva', 'attendance', 'assignment', 'project']
+const SIMPLE_COMPONENTS = [
+  'labFinal', 'midTerm', 'quiz', 'viva', 'presentation',
+  'attendance', 'assignment', 'project', 'projectReport', 'midQuiz'
+]
 
 export default function LabOtherMarksEntry({ offering, students = [], initialComponentKey = '', onMarksSaved }) {
   const [config, setConfig] = useState(null)

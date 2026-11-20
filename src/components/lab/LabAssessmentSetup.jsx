@@ -5,7 +5,8 @@ import {
   FlaskConical, Save, Loader2, AlertCircle, CheckCircle2,
   Plus, Trash2, ChevronDown, ChevronUp, Calendar,
   FileText, BookOpen, GraduationCap, ClipboardList, Award,
-  CheckSquare, Users, Target, X, RotateCcw, Minus
+  CheckSquare, Users, Target, X, RotateCcw, Minus,
+  HelpCircle, Presentation, FileSpreadsheet
 } from 'lucide-react'
 
 const LabQuestionPaperEditor = lazy(() => import('./LabQuestionPaperEditor'))
@@ -15,27 +16,34 @@ import('./LabQuestionPaperEditor').catch(() => {})
 
 // ─── Component metadata ───────────────────────────────────────────────────────
 const COMPONENT_META = {
-  cpe:        { label: 'CPE', fullLabel: 'Continuous Performance Evaluation', multiEval: true,  hasQP: true,  icon: ClipboardList, color: 'indigo', desc: 'Multi-session rubric-based lab evaluation' },
-  labReport:  { label: 'Lab Report',  fullLabel: 'Lab Report',                 multiEval: true,  hasQP: true,  icon: FileText,      color: 'teal',   desc: 'Weekly lab report submission and assessment' },
-  labFinal:   { label: 'Lab Final',   fullLabel: 'Lab Final Exam',             multiEval: false, hasQP: true,  icon: GraduationCap, color: 'rose',   desc: 'End-of-semester lab practical examination' },
-  midQuiz:    { label: 'Mid / Quiz',  fullLabel: 'Mid Term / Quiz',            multiEval: false, hasQP: true,  icon: BookOpen,      color: 'orange', desc: 'Mid-term practical test or quiz' },
-  viva:       { label: 'Viva-Voce',   fullLabel: 'Viva-Voce',                  multiEval: false, hasQP: true,  icon: Users,         color: 'purple', desc: 'Oral examination — teacher question bank' },
-  attendance: { label: 'Attendance',  fullLabel: 'Attendance',                  multiEval: false, hasQP: false, icon: CheckSquare,   color: 'green',  desc: 'Lab attendance marks' },
-  assignment: { label: 'Assignment',  fullLabel: 'Assignment',                  multiEval: false, hasQP: true,  icon: Award,         color: 'yellow', desc: 'Lab assignment / project work' },
-  project:    { label: 'Project',     fullLabel: 'Project',                     multiEval: false, hasQP: true,  icon: Target,        color: 'blue',   desc: 'Mini/major project submission' },
+  cpe:           { label: 'CPE',                     fullLabel: 'Continuous Performance Evaluation', multiEval: true,  hasQP: true,  icon: ClipboardList,   color: 'indigo',  desc: 'Multi-session rubric-based lab evaluation' },
+  labReport:     { label: 'Lab Report',              fullLabel: 'Lab Report',                         multiEval: true,  hasQP: true,  icon: FileText,        color: 'teal',    desc: 'Weekly lab report submission and assessment' },
+  labFinal:      { label: 'Lab Final',               fullLabel: 'Lab Final Exam',                     multiEval: false, hasQP: true,  icon: GraduationCap,   color: 'rose',    desc: 'End-of-semester lab practical examination' },
+  midTerm:       { label: 'Mid Term',                fullLabel: 'Mid Term Exam',                      multiEval: false, hasQP: true,  icon: BookOpen,        color: 'orange',  desc: 'Mid-term practical or written examination' },
+  quiz:          { label: 'Quiz',                    fullLabel: 'Quiz',                               multiEval: false, hasQP: true,  icon: HelpCircle,      color: 'amber',   desc: 'Lab quiz or class test evaluation' },
+  viva:          { label: 'Viva-Voce',               fullLabel: 'Viva-Voce',                          multiEval: false, hasQP: true,  icon: Users,           color: 'purple',  desc: 'Oral examination — teacher question bank' },
+  presentation:  { label: 'Presentation',            fullLabel: 'Presentation',                       multiEval: false, hasQP: true,  icon: Presentation,    color: 'cyan',    desc: 'Lab presentation or oral project defense' },
+  attendance:    { label: 'Attendance',              fullLabel: 'Attendance',                         multiEval: false, hasQP: false, icon: CheckSquare,     color: 'green',   desc: 'Lab attendance marks' },
+  assignment:    { label: 'Assignment',              fullLabel: 'Assignment',                         multiEval: false, hasQP: true,  icon: Award,           color: 'yellow',  desc: 'Lab assignment / practical tasks' },
+  project:       { label: 'Project / Thesis',        fullLabel: 'Project / Thesis',                   multiEval: false, hasQP: true,  icon: Target,          color: 'blue',    desc: 'Mini/major project or thesis work' },
+  projectReport: { label: 'Project / Thesis Report', fullLabel: 'Project / Thesis Report',            multiEval: false, hasQP: true,  icon: FileSpreadsheet, color: 'emerald', desc: 'Project or thesis report submission' },
+  midQuiz:       { label: 'Mid / Quiz',              fullLabel: 'Mid Term / Quiz',                    multiEval: false, hasQP: true,  icon: BookOpen,        color: 'orange',  desc: 'Mid-term practical test or quiz' },
 }
 
-const ORDERED_KEYS = ['cpe','labReport','labFinal','midQuiz','viva','attendance','assignment','project']
+const ORDERED_KEYS = ['cpe', 'labReport', 'labFinal', 'midTerm', 'quiz', 'viva', 'presentation', 'attendance', 'assignment', 'project', 'projectReport', 'midQuiz']
 
 const COLOR = {
-  indigo: { bg:'bg-indigo-50', border:'border-indigo-200', text:'text-indigo-700', badgeBg:'bg-indigo-100', headerBg:'bg-indigo-600', ring:'focus:ring-indigo-300', togBg:'bg-indigo-600' },
-  teal:   { bg:'bg-teal-50',   border:'border-teal-200',   text:'text-teal-700',   badgeBg:'bg-teal-100',   headerBg:'bg-teal-600',   ring:'focus:ring-teal-300',   togBg:'bg-teal-600'   },
-  rose:   { bg:'bg-rose-50',   border:'border-rose-200',   text:'text-rose-700',   badgeBg:'bg-rose-100',   headerBg:'bg-rose-600',   ring:'focus:ring-rose-300',   togBg:'bg-rose-600'   },
-  orange: { bg:'bg-orange-50', border:'border-orange-200', text:'text-orange-700', badgeBg:'bg-orange-100', headerBg:'bg-orange-500', ring:'focus:ring-orange-300', togBg:'bg-orange-500' },
-  purple: { bg:'bg-purple-50', border:'border-purple-200', text:'text-purple-700', badgeBg:'bg-purple-100', headerBg:'bg-purple-600', ring:'focus:ring-purple-300', togBg:'bg-purple-600' },
-  green:  { bg:'bg-green-50',  border:'border-green-200',  text:'text-green-700',  badgeBg:'bg-green-100',  headerBg:'bg-green-600',  ring:'focus:ring-green-300',  togBg:'bg-green-600'  },
-  yellow: { bg:'bg-yellow-50', border:'border-yellow-200', text:'text-yellow-700', badgeBg:'bg-yellow-100', headerBg:'bg-yellow-600', ring:'focus:ring-yellow-300', togBg:'bg-yellow-600' },
-  blue:   { bg:'bg-blue-50',   border:'border-blue-200',   text:'text-blue-700',   badgeBg:'bg-blue-100',   headerBg:'bg-blue-600',   ring:'focus:ring-blue-300',   togBg:'bg-blue-600'   },
+  indigo:  { bg:'bg-indigo-50',  border:'border-indigo-200',  text:'text-indigo-700',  badgeBg:'bg-indigo-100',  headerBg:'bg-indigo-600',  ring:'focus:ring-indigo-300',  togBg:'bg-indigo-600'  },
+  teal:    { bg:'bg-teal-50',    border:'border-teal-200',    text:'text-teal-700',    badgeBg:'bg-teal-100',    headerBg:'bg-teal-600',    ring:'focus:ring-teal-300',    togBg:'bg-teal-600'    },
+  rose:    { bg:'bg-rose-50',    border:'border-rose-200',    text:'text-rose-700',    badgeBg:'bg-rose-100',    headerBg:'bg-rose-600',    ring:'focus:ring-rose-300',    togBg:'bg-rose-600'    },
+  orange:  { bg:'bg-orange-50',  border:'border-orange-200',  text:'text-orange-700',  badgeBg:'bg-orange-100',  headerBg:'bg-orange-500',  ring:'focus:ring-orange-300',  togBg:'bg-orange-500'  },
+  amber:   { bg:'bg-amber-50',   border:'border-amber-200',   text:'text-amber-700',   badgeBg:'bg-amber-100',   headerBg:'bg-amber-500',   ring:'focus:ring-amber-300',   togBg:'bg-amber-500'   },
+  purple:  { bg:'bg-purple-50',  border:'border-purple-200',  text:'text-purple-700',  badgeBg:'bg-purple-100',  headerBg:'bg-purple-600',  ring:'focus:ring-purple-300',  togBg:'bg-purple-600'  },
+  cyan:    { bg:'bg-cyan-50',    border:'border-cyan-200',    text:'text-cyan-700',    badgeBg:'bg-cyan-100',    headerBg:'bg-cyan-600',    ring:'focus:ring-cyan-300',    togBg:'bg-cyan-600'    },
+  green:   { bg:'bg-green-50',   border:'border-green-200',   text:'text-green-700',   badgeBg:'bg-green-100',   headerBg:'bg-green-600',   ring:'focus:ring-green-300',   togBg:'bg-green-600'   },
+  yellow:  { bg:'bg-yellow-50',  border:'border-yellow-200',  text:'text-yellow-700',  badgeBg:'bg-yellow-100',  headerBg:'bg-yellow-600',  ring:'focus:ring-yellow-300',  togBg:'bg-yellow-600'  },
+  blue:    { bg:'bg-blue-50',    border:'border-blue-200',    text:'text-blue-700',    badgeBg:'bg-blue-100',    headerBg:'bg-blue-600',    ring:'focus:ring-blue-300',    togBg:'bg-blue-600'    },
+  emerald: { bg:'bg-emerald-50', border:'border-emerald-200', text:'text-emerald-700', badgeBg:'bg-emerald-100', headerBg:'bg-emerald-600', ring:'focus:ring-emerald-300', togBg:'bg-emerald-600' },
 }
 
 // Default Criteria Templates (matched to Teacher Default Rubrics)
@@ -272,14 +280,44 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
         apiService.getLabConfig(offering._id),
         apiService.getLabEvaluationCO(offering._id),
       ])
-      const comps = configData?.config?.components || []
+      const rawComps = configData?.config?.components || []
+      const existingKeys = rawComps.map(c => c.key)
+
+      const allDefaultComps = [
+        { key: 'cpe',           name: 'CPE',                     maxMarks: 20, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'labReport',     name: 'Lab Report',              maxMarks: 10, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'labFinal',      name: 'Lab Final Exam',          maxMarks: 30, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'midTerm',       name: 'Mid Term Exam',           maxMarks: 20, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'quiz',          name: 'Quiz',                    maxMarks: 20, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'viva',          name: 'Viva-Voce',               maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'presentation',  name: 'Presentation',            maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'attendance',    name: 'Attendance',              maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'assignment',    name: 'Assignment',              maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'project',       name: 'Project / Thesis',        maxMarks: 20, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'projectReport', name: 'Project / Thesis Report', maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+      ]
+
+      const mergedComps = rawComps.map(c => {
+        if (c.key === 'project' && (c.name === 'Project' || !c.name)) {
+          return { ...c, name: 'Project / Thesis' }
+        }
+        return c
+      })
+
+      // Merge missing components from allDefaultComps
+      allDefaultComps.forEach(dc => {
+        if (!existingKeys.includes(dc.key)) {
+          mergedComps.push(dc)
+        }
+      })
+
       const rawMappings = evalCOData?.mappings || []
       // Sanitize: replace any stale legacy criteria (e.g. old static 'Problem Analysis') with current component default
       const cleanedMappings = rawMappings.map(m => {
         const crList = m.rubricCriteria || []
         const hasLegacy = crList.some(c => c.name === 'Problem Analysis' || c.name === 'Pseudo-code')
         if (hasLegacy) {
-          const comp = comps.find(c => c.key === m.componentKey)
+          const comp = mergedComps.find(c => c.key === m.componentKey)
           return {
             ...m,
             rubricCriteria: getDefaultCriteriaForComponent(m.componentKey, comp)
@@ -287,7 +325,11 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
         }
         return m
       })
-      setConfig(configData.config)
+
+      setConfig({
+        ...(configData.config || {}),
+        components: mergedComps
+      })
       setEvalCOs(cleanedMappings)
     } catch (err) { setError(err.message || 'Failed to load') }
     finally { setLoading(false) }
@@ -312,7 +354,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
     const fakeAssessment = {
       _id:       key + (evalNum ? '_eval' + evalNum : '') + '_' + (offering?._id || 'lab'),
       name:      displayName,
-      type:      key === 'viva' ? 'viva' : key === 'labFinal' ? 'labFinal' : key === 'midQuiz' ? 'midQuiz' : 'labReport',
+      type:      key === 'viva' ? 'viva' : key === 'labFinal' ? 'labFinal' : key === 'midQuiz' ? 'midQuiz' : key === 'midTerm' ? 'midTerm' : key === 'quiz' ? 'quiz' : key === 'presentation' ? 'presentation' : key === 'project' ? 'project' : key === 'projectReport' ? 'projectReport' : 'labReport',
       totalMarks: compCfg?.maxMarks || 0,
       maxMarks:   compCfg?.maxMarks || 0,
       // Extra context for LabQuestionPaperEditor
@@ -826,7 +868,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
     const fakeAssessment = {
       _id:       openQP.key + (openQP.evalNum ? '_eval' + openQP.evalNum : '') + '_' + (offering?._id || 'lab'),
       name:      compMeta.fullLabel + (openQP.evalNum ? ' — Evaluation #' + openQP.evalNum : ''),
-      type:      openQP.key === 'viva' ? 'viva' : openQP.key === 'labFinal' ? 'labFinal' : openQP.key === 'midQuiz' ? 'midQuiz' : 'labReport',
+      type:      openQP.key === 'viva' ? 'viva' : openQP.key === 'labFinal' ? 'labFinal' : openQP.key === 'midQuiz' ? 'midQuiz' : openQP.key === 'midTerm' ? 'midTerm' : openQP.key === 'quiz' ? 'quiz' : openQP.key === 'presentation' ? 'presentation' : openQP.key === 'project' ? 'project' : openQP.key === 'projectReport' ? 'projectReport' : 'labReport',
       totalMarks: compCfg?.maxMarks || 0,
       maxMarks:   compCfg?.maxMarks || 0,
       // Extra context for LabQuestionPaperEditor
@@ -1178,23 +1220,33 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
               </div>
             </div>
 
-            {/* Row 2: Lab Final, Mid/Quiz, Viva-Voce (3 columns) */}
+            {/* Row 2: Exams & Tests (3 columns) */}
             <div>
               <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-rose-500"></span> Exams &amp; Oral Assessments
+                <span className="w-2 h-2 rounded-full bg-rose-500"></span> Exams &amp; Tests
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {['labFinal', 'midQuiz', 'viva'].map(renderCard)}
+                {(getComp('midQuiz')?.isEnabled ? ['labFinal', 'midTerm', 'quiz', 'midQuiz'] : ['labFinal', 'midTerm', 'quiz']).map(renderCard)}
               </div>
             </div>
 
-            {/* Row 3: Attendance, Assignment, Project (3 columns) */}
+            {/* Row 3: Oral & Practical Assessments (3 columns) */}
             <div>
               <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-500"></span> Continuous &amp; Project Components
+                <span className="w-2 h-2 rounded-full bg-purple-500"></span> Oral &amp; Practical Assessments
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {['attendance', 'assignment', 'project'].map(renderCard)}
+                {['viva', 'presentation', 'attendance'].map(renderCard)}
+              </div>
+            </div>
+
+            {/* Row 4: Assignments, Project & Thesis (3 columns) */}
+            <div>
+              <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-blue-500"></span> Assignments, Project &amp; Thesis
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {['assignment', 'project', 'projectReport'].map(renderCard)}
               </div>
             </div>
           </div>

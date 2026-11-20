@@ -165,16 +165,20 @@ export const isDirectMarksAssessment = (a) => {
 export const parseLabPaperId = (paperId) => {
   if (!paperId) return null
   const LAB_META = {
-    cpe:        { fullLabel: 'Continuous Performance Evaluation' },
-    labReport:  { fullLabel: 'Lab Report' },
-    labFinal:   { fullLabel: 'Lab Final Exam' },
-    midQuiz:    { fullLabel: 'Mid Term / Quiz' },
-    viva:       { fullLabel: 'Viva-Voce' },
-    attendance: { fullLabel: 'Attendance' },
-    assignment: { fullLabel: 'Assignment' },
-    project:    { fullLabel: 'Project' },
+    cpe:           { fullLabel: 'Continuous Performance Evaluation' },
+    labReport:     { fullLabel: 'Lab Report' },
+    labFinal:      { fullLabel: 'Lab Final Exam' },
+    midTerm:       { fullLabel: 'Mid Term Exam' },
+    quiz:          { fullLabel: 'Quiz' },
+    midQuiz:       { fullLabel: 'Mid Term / Quiz' },
+    viva:          { fullLabel: 'Viva-Voce' },
+    presentation:  { fullLabel: 'Presentation' },
+    attendance:    { fullLabel: 'Attendance' },
+    assignment:    { fullLabel: 'Assignment' },
+    project:       { fullLabel: 'Project / Thesis' },
+    projectReport: { fullLabel: 'Project / Thesis Report' },
   }
-  for (const k of ['labReport', 'labFinal', 'midQuiz', 'cpe', 'viva', 'assignment', 'project', 'attendance']) {
+  for (const k of ['labReport', 'labFinal', 'midTerm', 'quiz', 'midQuiz', 'cpe', 'viva', 'presentation', 'assignment', 'project', 'projectReport', 'attendance']) {
     if (paperId.startsWith(k + '_')) {
       const rest = paperId.slice(k.length + 1)
       const evalMatch = rest.match(/^eval(\d+)_(.*)$/)
@@ -1111,12 +1115,16 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
         const compDisplayNames = {
           cpe: 'Continuous Performance Evaluation (CPE)',
           labReport: 'Lab Report',
-          labFinal: 'Lab Final',
+          labFinal: 'Lab Final Exam',
+          midTerm: 'Mid Term Exam',
+          quiz: 'Quiz',
           midQuiz: 'Mid-Term / Quiz',
           viva: 'Viva-Voce',
+          presentation: 'Presentation',
           attendance: 'Attendance',
           assignment: 'Assignment',
-          project: 'Project'
+          project: 'Project / Thesis',
+          projectReport: 'Project / Thesis Report'
         }
 
         // Student marks lookup
@@ -3081,7 +3089,20 @@ function EditorLoadingFallback() {
                           </p>
                         )
                       }
-                      const compLabels = { cpe: 'CPE', labReport: 'Lab Report', labFinal: 'Lab Final', midQuiz: 'Mid / Quiz', viva: 'Viva-Voce', attendance: 'Attendance', assignment: 'Assignment', project: 'Project' }
+                      const compLabels = {
+                        cpe: 'CPE',
+                        labReport: 'Lab Report',
+                        labFinal: 'Lab Final',
+                        midTerm: 'Mid Term',
+                        quiz: 'Quiz',
+                        midQuiz: 'Mid / Quiz',
+                        viva: 'Viva-Voce',
+                        presentation: 'Presentation',
+                        attendance: 'Attendance',
+                        assignment: 'Assignment',
+                        project: 'Project / Thesis',
+                        projectReport: 'Project / Thesis Report'
+                      }
 
                       // Helper to get formatted date
                       const getComponentDateStr = (comp) => {

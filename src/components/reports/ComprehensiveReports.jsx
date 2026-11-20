@@ -5382,8 +5382,34 @@ const ComprehensiveReports = ({
                     {(() => {
                       // ── Sessional / Lab: show lab components ──
                       if (isSessional) {
-                        const compLabels = { cpe: 'Continuous Performance Evaluation (CPE)', labReport: 'Lab Report', labFinal: 'Lab Final Exam', midQuiz: 'Mid / Quiz', viva: 'Viva-Voce', attendance: 'Attendance', assignment: 'Assignment', project: 'Project' }
-                        const compCategories = { cpe: 'Multi-Eval Component', labReport: 'Multi-Eval Component', labFinal: 'Single Evaluation', midQuiz: 'Single Evaluation', viva: 'Single Evaluation', attendance: 'Continuous', assignment: 'Continuous', project: 'Continuous' }
+                        const compLabels = {
+                          cpe: 'Continuous Performance Evaluation (CPE)',
+                          labReport: 'Lab Report',
+                          labFinal: 'Lab Final Exam',
+                          midTerm: 'Mid Term Exam',
+                          quiz: 'Quiz',
+                          midQuiz: 'Mid / Quiz',
+                          viva: 'Viva-Voce',
+                          presentation: 'Presentation',
+                          attendance: 'Attendance',
+                          assignment: 'Assignment',
+                          project: 'Project / Thesis',
+                          projectReport: 'Project / Thesis Report'
+                        }
+                        const compCategories = {
+                          cpe: 'Multi-Eval Component',
+                          labReport: 'Multi-Eval Component',
+                          labFinal: 'Exams & Tests',
+                          midTerm: 'Exams & Tests',
+                          quiz: 'Exams & Tests',
+                          midQuiz: 'Exams & Tests',
+                          viva: 'Oral & Practical',
+                          presentation: 'Oral & Practical',
+                          attendance: 'Oral & Practical',
+                          assignment: 'Assignments & Project',
+                          project: 'Assignments & Project',
+                          projectReport: 'Assignments & Project'
+                        }
                         const enabledComps = (labConfig?.components || []).filter(c => c.isEnabled)
                         const effectiveEvalCOs = (labEvalCOs && labEvalCOs.length > 0) ? labEvalCOs : internalLabEvalCOs
                         if (enabledComps.length === 0) {

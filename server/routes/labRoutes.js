@@ -47,14 +47,17 @@ router.get('/lab/:offeringId/config', requireAuth, async (req, res) => {
       config = {
         courseOffering: offeringId,
         components: [
-          { key: 'cpe',       name: 'CPE',         maxMarks: 20, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'labReport', name: 'Lab Report',   maxMarks: 10, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'labFinal',  name: 'Lab Final',    maxMarks: 30, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'midQuiz',   name: 'Mid/Quiz',     maxMarks: 20, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'viva',      name: 'Viva-Voce',    maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'attendance',name: 'Attendance',   maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'assignment',name: 'Assignment',   maxMarks: 0,  isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'project',   name: 'Project',      maxMarks: 0,  isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+          { key: 'cpe',           name: 'CPE',                     maxMarks: 20, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
+          { key: 'labReport',     name: 'Lab Report',              maxMarks: 10, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
+          { key: 'labFinal',      name: 'Lab Final Exam',          maxMarks: 30, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+          { key: 'midTerm',       name: 'Mid Term Exam',           maxMarks: 20, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+          { key: 'quiz',          name: 'Quiz',                    maxMarks: 20, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+          { key: 'viva',          name: 'Viva-Voce',               maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+          { key: 'presentation',  name: 'Presentation',            maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+          { key: 'attendance',    name: 'Attendance',              maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+          { key: 'assignment',    name: 'Assignment',              maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+          { key: 'project',       name: 'Project / Thesis',        maxMarks: 20, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+          { key: 'projectReport', name: 'Project / Thesis Report', maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
         ],
         totalMarks: 100,
         isFinalized: false,
@@ -579,7 +582,20 @@ router.post('/lab/:offeringId/marks/:componentKey', requireAuth, async (req, res
     // Recalculate CO/PO attainments automatically
     recalculateAttainments(offeringId).catch(err => console.error('[Lab Attainment Calc Error]:', err))
     // Log activity
-    const compDisplayNames = { cpe: 'CPE', labReport: 'Lab Report', labFinal: 'Lab Final', midQuiz: 'Mid/Quiz', viva: 'Viva-Voce', attendance: 'Attendance', assignment: 'Assignment', project: 'Project' }
+    const compDisplayNames = {
+      cpe: 'CPE',
+      labReport: 'Lab Report',
+      labFinal: 'Lab Final',
+      midTerm: 'Mid Term',
+      quiz: 'Quiz',
+      midQuiz: 'Mid/Quiz',
+      viva: 'Viva-Voce',
+      presentation: 'Presentation',
+      attendance: 'Attendance',
+      assignment: 'Assignment',
+      project: 'Project / Thesis',
+      projectReport: 'Project / Thesis Report'
+    }
     logActivity(offeringId, req.user._id, 'Marks Saved', `Entered/Updated student marks for: ${compDisplayNames[componentKey] || componentKey} (${marksData.length} students)`).catch(() => {})
     res.json({ success: true, message: `Marks saved for component: ${componentKey}` })
   } catch (err) {
@@ -692,7 +708,20 @@ router.post('/lab/:offeringId/question-paper/:componentKey', requireAuth, async 
       { upsert: true, returnDocument: 'after' }
     )
 
-    const compDisplayNames = { cpe: 'CPE', labReport: 'Lab Report', labFinal: 'Lab Final', midQuiz: 'Mid/Quiz', viva: 'Viva-Voce', attendance: 'Attendance', assignment: 'Assignment', project: 'Project' }
+    const compDisplayNames = {
+      cpe: 'CPE',
+      labReport: 'Lab Report',
+      labFinal: 'Lab Final',
+      midTerm: 'Mid Term',
+      quiz: 'Quiz',
+      midQuiz: 'Mid/Quiz',
+      viva: 'Viva-Voce',
+      presentation: 'Presentation',
+      attendance: 'Attendance',
+      assignment: 'Assignment',
+      project: 'Project / Thesis',
+      projectReport: 'Project / Thesis Report'
+    }
     const compLabel = compDisplayNames[componentKey] || componentKey
     const targetLabel = evaluationNumber ? `${compLabel} (Session ${evaluationNumber})` : compLabel
     logActivity(offeringId, req.user._id, 'Question Paper Updated', `Saved/Updated question paper for: ${targetLabel}`).catch(() => {})

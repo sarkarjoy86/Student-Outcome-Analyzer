@@ -21,7 +21,20 @@ const evaluationScoreSchema = new mongoose.Schema({
 const componentScoreSchema = new mongoose.Schema({
   componentKey: {
     type: String,
-    enum: ['cpe', 'labReport', 'labFinal', 'midQuiz', 'viva', 'attendance', 'assignment', 'project'],
+    enum: [
+      'cpe',
+      'labReport',
+      'labFinal',
+      'midTerm',
+      'quiz',
+      'midQuiz',
+      'viva',
+      'presentation',
+      'attendance',
+      'assignment',
+      'project',
+      'projectReport'
+    ],
     required: true
   },
   // For simple components (labFinal, viva, etc.): direct score out of maxMarks

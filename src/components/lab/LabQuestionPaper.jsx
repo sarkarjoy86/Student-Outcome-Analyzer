@@ -20,8 +20,17 @@ export default function LabQuestionPaper({ offering, componentKey, evalNum, isVi
   const [success, setSuccess]     = useState('')
 
   const compLabel = {
-    cpe: 'CPE', labReport: 'Lab Report', labFinal: 'Lab Final Exam',
-    midQuiz: 'Mid / Quiz', viva: 'Viva-Voce', assignment: 'Assignment', project: 'Project'
+    cpe: 'CPE',
+    labReport: 'Lab Report',
+    labFinal: 'Lab Final Exam',
+    midTerm: 'Mid Term Exam',
+    quiz: 'Quiz',
+    midQuiz: 'Mid / Quiz',
+    viva: 'Viva-Voce',
+    presentation: 'Presentation',
+    assignment: 'Assignment',
+    project: 'Project / Thesis',
+    projectReport: 'Project / Thesis Report'
   }[componentKey] || componentKey
 
   useEffect(() => { if (offering?._id) loadQP() }, [offering?._id, componentKey, evalNum])

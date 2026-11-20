@@ -11,7 +11,20 @@ const rubricCriterionSchema = new mongoose.Schema({
 const componentSchema = new mongoose.Schema({
   key: {
     type: String,
-    enum: ['cpe', 'labReport', 'labFinal', 'midQuiz', 'viva', 'attendance', 'assignment', 'project'],
+    enum: [
+      'cpe',
+      'labReport',
+      'labFinal',
+      'midTerm',
+      'quiz',
+      'midQuiz',
+      'viva',
+      'presentation',
+      'attendance',
+      'assignment',
+      'project',
+      'projectReport'
+    ],
     required: true
   },
   name:          { type: String, required: true, trim: true }, // display name, e.g. "CPE", "Lab Report"
