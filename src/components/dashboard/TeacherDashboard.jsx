@@ -48,7 +48,10 @@ import {
   ClipboardCheck,
   PenLine,
   LayoutList,
-  ArrowRightLeft
+  ArrowRightLeft,
+  Presentation,
+  HelpCircle,
+  FileSpreadsheet
 } from 'lucide-react'
 import ErrorBoundary from '../ErrorBoundary'
 export const preloadQuestionPaperEditor = () => {
@@ -212,7 +215,39 @@ export const parseLabPaperId = (paperId) => {
 const getQBankGroupName = (paper) => {
   if (!paper || isDirectMarksAssessment(paper?.assessment)) return null
   const name = paper?.assessment?.name || ''
-  if (/^ct[- ]?\d+/i.test(name) || name.toLowerCase() === 'cts' || paper?.assessment?.type === 'cts') {
+  const type = (paper?.componentKey || paper?.assessment?.type || '').toLowerCase().trim()
+
+  // Sessional / Lab components
+  if (type === 'cpe' || /^evaluation\s*\d+/i.test(name) || name.toLowerCase().includes('continuous performance')) {
+    return 'Continuous Performance Evaluation'
+  }
+  if (type === 'labreport' || /^lab\s*report\s*\d+/i.test(name) || name.toLowerCase().includes('lab report')) {
+    return 'Lab Report'
+  }
+  if (type === 'labfinal' || name.toLowerCase().includes('lab final')) {
+    return 'Lab Final Exam'
+  }
+  if (type === 'midquiz' || type === 'midterm' || name.toLowerCase().includes('mid term') || name.toLowerCase().includes('midterm')) {
+    return 'Mid Term Exam'
+  }
+  if (type === 'quiz' || name.toLowerCase().includes('quiz')) {
+    return 'Quiz Test'
+  }
+  if (type === 'presentation' || name.toLowerCase().includes('presentation')) {
+    return 'Presentation'
+  }
+  if (type === 'assignment' || /^assignment[- ]?\d+/i.test(name)) {
+    return 'Assignment'
+  }
+  if (type === 'projectreport' || name.toLowerCase().includes('project report')) {
+    return 'Project / Thesis Report'
+  }
+  if (type === 'project' || name.toLowerCase().includes('project')) {
+    return 'Project / Thesis'
+  }
+
+  // Theory CTs
+  if (/^ct[- ]?\d+/i.test(name) || name.toLowerCase() === 'cts' || type === 'cts') {
     return 'CTs'
   }
   return name
@@ -942,16 +977,16 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
   const [deleteAssessmentModal, setDeleteAssessmentModal] = useState(null)
   const [deletingAssessment, setDeletingAssessment] = useState(false)
 
-  // Background Scroll Lock when Create Assessment Modal, Theory Transfer Modal, or Delete Assessment Modal is open
+  // Background Scroll Lock when Create Assessment Modal, Theory Transfer Modal, Delete Assessment Modal, or Paper Preview Modal is open
   useEffect(() => {
-    if (showCreateDialog || theoryTransferModal || deleteAssessmentModal) {
+    if (showCreateDialog || theoryTransferModal || deleteAssessmentModal || showPreviewPaper) {
       const prevOverflow = document.body.style.overflow
       document.body.style.overflow = 'hidden'
       return () => {
         document.body.style.overflow = prevOverflow
       }
     }
-  }, [showCreateDialog, theoryTransferModal, deleteAssessmentModal])
+  }, [showCreateDialog, theoryTransferModal, deleteAssessmentModal, showPreviewPaper])
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -2900,6 +2935,7 @@ function EditorLoadingFallback() {
           { id: 'attainment', label: 'Attainment', icon: Award },
           { id: 'reports', label: 'Reports', icon: BarChart3 },
           { id: 'evaluation', label: 'Course Survey', icon: MessageSquare },
+          { id: 'questionBank', label: 'Question Archives', icon: FolderOpen },
         ];
         const tabs = isSessional ? sessionalTabs : theoryTabs;
         return (
@@ -5016,7 +5052,7 @@ function EditorLoadingFallback() {
 
           {/* TAB 4: QUESTION BANK */}
           {activeTab === 'questionBank' && (() => {
-            const validQBankPapers = qBankPapers.filter(p => !isDirectMarksAssessment(p?.assessment))
+            const validQBankPapers = qBankPapers.filter(p => !isDirectMarksAssessment(p?.assessment) && p?.componentKey !== 'viva' && p?.assessment?.type !== 'viva')
 
             return (
               <div className="space-y-6">
@@ -5076,35 +5112,73 @@ function EditorLoadingFallback() {
                 ) : (
                   <div>
                     {/* LEVEL 1: Select Assessment Name */}
-                    {!qBankPath.type && (
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                        {[...new Set(validQBankPapers.map(p => getQBankGroupName(p)).filter(Boolean))]
-                          .sort()
-                          .map(name => (
-                            <div
-                              key={name}
-                              onClick={() => setQBankPath({ type: name, session: null, section: null })}
-                              className="bg-white hover:bg-green-50/10 cursor-pointer p-6 rounded-2xl border-2 border-gray-150 hover:border-green-300 shadow-sm hover:shadow-md transition-all duration-300 transform hover:-translate-y-1 flex items-center justify-between group"
-                            >
-                              <div className="flex items-center gap-4">
-                                <div className="p-3 bg-green-50 text-green-700 rounded-xl group-hover:bg-green-100 transition-colors">
-                                  <ClipboardList size={22} />
+                    {!qBankPath.type && (() => {
+                      const getGroupVisuals = (name) => {
+                        const n = (name || '').toLowerCase()
+                        if (n.includes('continuous performance') || n === 'cpe') {
+                          return { icon: PenLine, bg: 'bg-indigo-50', text: 'text-indigo-700', hoverBorder: 'hover:border-indigo-300', badge: 'bg-indigo-100 text-indigo-800 border-indigo-200' }
+                        }
+                        if (n.includes('lab report')) {
+                          return { icon: FileSpreadsheet, bg: 'bg-teal-50', text: 'text-teal-700', hoverBorder: 'hover:border-teal-300', badge: 'bg-teal-100 text-teal-800 border-teal-200' }
+                        }
+                        if (n.includes('lab final')) {
+                          return { icon: GraduationCap, bg: 'bg-rose-50', text: 'text-rose-700', hoverBorder: 'hover:border-rose-300', badge: 'bg-rose-100 text-rose-800 border-rose-200' }
+                        }
+                        if (n.includes('mid term') || n.includes('midterm')) {
+                          return { icon: BookOpen, bg: 'bg-orange-50', text: 'text-orange-700', hoverBorder: 'hover:border-orange-300', badge: 'bg-orange-100 text-orange-800 border-orange-200' }
+                        }
+                        if (n.includes('quiz')) {
+                          return { icon: HelpCircle, bg: 'bg-amber-50', text: 'text-amber-700', hoverBorder: 'hover:border-amber-300', badge: 'bg-amber-100 text-amber-800 border-amber-200' }
+                        }
+                        if (n.includes('presentation')) {
+                          return { icon: Presentation, bg: 'bg-cyan-50', text: 'text-cyan-700', hoverBorder: 'hover:border-cyan-300', badge: 'bg-cyan-100 text-cyan-800 border-cyan-200' }
+                        }
+                        if (n.includes('project report')) {
+                          return { icon: FileText, bg: 'bg-emerald-50', text: 'text-emerald-700', hoverBorder: 'hover:border-emerald-300', badge: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
+                        }
+                        if (n.includes('project')) {
+                          return { icon: Target, bg: 'bg-blue-50', text: 'text-blue-700', hoverBorder: 'hover:border-blue-300', badge: 'bg-blue-100 text-blue-800 border-blue-200' }
+                        }
+                        if (n.includes('assignment')) {
+                          return { icon: Award, bg: 'bg-amber-50', text: 'text-amber-700', hoverBorder: 'hover:border-amber-300', badge: 'bg-amber-100 text-amber-800 border-amber-200' }
+                        }
+                        return { icon: ClipboardList, bg: 'bg-green-50', text: 'text-green-700', hoverBorder: 'hover:border-green-300', badge: 'bg-green-105 text-green-850 border-green-200' }
+                      }
+
+                      return (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                          {[...new Set(validQBankPapers.map(p => getQBankGroupName(p)).filter(Boolean))]
+                            .sort()
+                            .map(name => {
+                              const vis = getGroupVisuals(name)
+                              const IconComp = vis.icon
+                              return (
+                                <div
+                                  key={name}
+                                  onClick={() => setQBankPath({ type: name, session: null, section: null })}
+                                  className={`bg-white hover:bg-gray-50/50 cursor-pointer p-6 rounded-2xl border-2 border-gray-150 ${vis.hoverBorder} shadow-sm hover:shadow-md transition-all duration-300 transform hover:-translate-y-1 flex items-center justify-between group`}
+                                >
+                                  <div className="flex items-center gap-4">
+                                    <div className={`p-3 ${vis.bg} ${vis.text} rounded-xl group-hover:scale-110 transition-transform duration-200`}>
+                                      <IconComp size={22} />
+                                    </div>
+                                    <div>
+                                      <h4 className="text-base font-bold text-gray-800 group-hover:text-gray-900 transition-colors">{name}</h4>
+                                      <p className="text-[11px] text-gray-400 font-semibold mt-0.5">Click to view sessions</p>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <span className={`text-[11px] ${vis.badge} font-bold px-2.5 py-0.5 rounded-full border`}>
+                                      {validQBankPapers.filter(p => getQBankGroupName(p) === name).length}
+                                    </span>
+                                    <ChevronRight size={16} className="text-gray-400 group-hover:text-gray-700 transition-colors" />
+                                  </div>
                                 </div>
-                                <div>
-                                  <h4 className="text-base font-bold text-gray-800 group-hover:text-green-700 transition-colors">{name}</h4>
-                                  <p className="text-[11px] text-gray-400 font-semibold mt-0.5">Click to view sessions</p>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <span className="text-[11px] bg-green-105 text-green-850 font-bold px-2.5 py-0.5 rounded-full border border-green-200">
-                                  {validQBankPapers.filter(p => getQBankGroupName(p) === name).length}
-                                </span>
-                                <ChevronRight size={16} className="text-gray-400 group-hover:text-green-600 transition-colors" />
-                              </div>
-                            </div>
-                          ))}
-                      </div>
-                    )}
+                              )
+                            })}
+                        </div>
+                      )
+                    })()}
 
                     {/* LEVEL 2: Select Session */}
                     {qBankPath.type && !qBankPath.session && (() => {
@@ -5220,6 +5294,8 @@ function EditorLoadingFallback() {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                           {finalPapers.map(paper => {
                             const isOwn = paper.createdBy?._id === user?.id
+                            const isCurrentOfferingPaper = (paper.courseOffering?._id?.toString() || '') === (offering?._id?.toString() || '')
+
                             return (
                               <div key={paper._id} className="bg-white rounded-2xl shadow-md border border-gray-150 p-6 flex flex-col justify-between hover:shadow-lg transition-all duration-200">
                                 <div className="space-y-4">
@@ -5228,8 +5304,8 @@ function EditorLoadingFallback() {
                                       <h3 className="text-lg font-bold text-gray-800">{paper.assessment?.name}</h3>
                                       <p className="text-xs text-gray-400 font-semibold">Course Code: {paper.courseOffering?.course?.courseCode}</p>
                                     </div>
-                                    <span className="text-xs bg-green-150 text-green-800 border border-green-200 font-bold px-2 py-0.5 rounded-full capitalize">
-                                      {paper.assessment?.type}
+                                    <span className="text-xs bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold px-2.5 py-0.5 rounded-full capitalize">
+                                      {paper.isLabPaper ? (paper.componentKey || paper.assessment?.type) : paper.assessment?.type}
                                     </span>
                                   </div>
                                   <div className="grid grid-cols-2 gap-2 text-xs text-gray-600 font-semibold">
@@ -5243,30 +5319,62 @@ function EditorLoadingFallback() {
                                   </div>
                                 </div>
 
-                                <div className="mt-6 pt-4 border-t border-gray-100 flex flex-wrap gap-2 justify-between">
-                                  <button
-                                    onClick={() => setShowPreviewPaper(paper)}
-                                    className="flex items-center gap-1 px-2.5 py-1.5 bg-gray-50 hover:bg-gray-100 border text-gray-700 rounded-lg text-xs font-bold transition-all"
-                                  >
-                                    <Eye size={12} />
-                                    Preview
-                                  </button>
+                                <div className="mt-6 pt-4 border-t border-gray-100 flex flex-wrap gap-2 justify-between items-center">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <button
+                                      type="button"
+                                      onClick={() => setShowPreviewPaper(paper)}
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-gray-50 hover:bg-gray-100 border text-gray-700 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
+                                    >
+                                      <Eye size={12} />
+                                      Preview
+                                    </button>
 
-                                  <button
-                                    onClick={() => exportToWord(paper.content, `${paper.assessment?.name || 'QP'}.doc`)}
-                                    className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 rounded-lg text-xs font-bold transition-all"
-                                  >
-                                    <FileDown size={12} />
-                                    Word
-                                  </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => exportToWord(paper.content, `${paper.assessment?.name || 'QP'}.doc`)}
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
+                                    >
+                                      <FileDown size={12} />
+                                      Word
+                                    </button>
 
-                                  <button
-                                    onClick={() => handlePrint(paper.content)}
-                                    className="flex items-center gap-1 px-2.5 py-1.5 bg-purple-50 border border-purple-200 text-purple-700 hover:bg-purple-100 rounded-lg text-xs font-bold transition-all"
-                                  >
-                                    <Printer size={12} />
-                                    Print
-                                  </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePrint(paper.content)}
+                                      className="flex items-center gap-1 px-2.5 py-1.5 bg-purple-50 border border-purple-200 text-purple-700 hover:bg-purple-100 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
+                                    >
+                                      <Printer size={12} />
+                                      Print
+                                    </button>
+                                  </div>
+
+                                  {isCurrentOfferingPaper && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (paper.isLabPaper && (paper._labContext || paper.assessment?._labContext)) {
+                                          const labCtx = paper._labContext || paper.assessment?._labContext
+                                          const fake = {
+                                            _id: labCtx.componentKey + (labCtx.evalNum ? '_eval' + labCtx.evalNum : '') + '_' + offering?._id,
+                                            name: paper.assessment?.name,
+                                            type: paper.assessment?.type || labCtx.componentKey,
+                                            totalMarks: paper.assessment?.maxMarks || 0,
+                                            maxMarks: paper.assessment?.maxMarks || 0,
+                                            _labContext: labCtx
+                                          }
+                                          setActiveAssessmentForPaper(fake)
+                                        } else {
+                                          setActiveAssessmentForPaper(paper.assessment)
+                                        }
+                                      }}
+                                      className="flex items-center gap-1 px-3 py-1.5 bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
+                                      title="Open in Question Paper Editor"
+                                    >
+                                      <Edit size={12} />
+                                      <span>Edit Paper</span>
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             )
@@ -5277,48 +5385,59 @@ function EditorLoadingFallback() {
                   </div>
                 )}
 
-                {/* Preview Modal */}
-                {showPreviewPaper && (
-                  <div className="fixed inset-0 bg-black/55 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl shadow-2xl border max-w-4xl w-full max-h-[85vh] flex flex-col p-6 space-y-4">
+                {/* Preview Modal (Full-Screen Portal with Scroll Lock) */}
+                {showPreviewPaper && typeof document !== 'undefined' && createPortal(
+                  <div className="fixed inset-0 bg-black/60 backdrop-blur-2xs z-[100000] flex items-center justify-center p-4 animate-fadeIn overscroll-contain">
+                    <div className="bg-white rounded-3xl shadow-2xl border max-w-4xl w-full max-h-[90vh] flex flex-col p-6 space-y-4 animate-scaleUp">
                       <div className="flex justify-between items-center border-b pb-3">
-                        <h3 className="text-xl font-bold text-gray-800">
-                          Preview: {showPreviewPaper.assessment?.name}
-                        </h3>
+                        <div>
+                          <h3 className="text-lg font-bold text-gray-800">
+                            Preview: {showPreviewPaper.assessment?.name}
+                          </h3>
+                          <p className="text-xs text-gray-500 font-medium">
+                            Course: {showPreviewPaper.courseOffering?.course?.courseCode} • {getQBankSessionName(showPreviewPaper)}
+                            {showPreviewPaper.courseOffering?.section ? ` • Section ${showPreviewPaper.courseOffering.section}` : ''}
+                          </p>
+                        </div>
                         <button
+                          type="button"
                           onClick={() => setShowPreviewPaper(null)}
-                          className="text-gray-500 hover:text-gray-700 font-extrabold text-lg"
+                          className="p-1.5 hover:bg-gray-100 text-gray-400 hover:text-gray-700 rounded-xl transition-colors cursor-pointer"
                         >
-                          ×
+                          <X size={18} />
                         </button>
                       </div>
-                      <div className="flex-1 overflow-y-auto border rounded-xl p-6 bg-white" style={{ fontFamily: "'Times New Roman', Times, serif" }}>
+                      <div className="flex-1 overflow-y-auto border rounded-2xl p-6 bg-white custom-scrollbar shadow-inner" style={{ fontFamily: "'Times New Roman', Times, serif" }}>
                         <div dangerouslySetInnerHTML={{ __html: showPreviewPaper.content }} />
                       </div>
                       <div className="flex justify-end gap-2 pt-3 border-t">
                         <button
+                          type="button"
                           onClick={() => exportToWord(showPreviewPaper.content, `${showPreviewPaper.assessment?.name || 'QP'}.doc`)}
-                          className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold shadow-md"
+                          className="flex items-center gap-1.5 px-4 py-2 bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-2xs"
                         >
                           <FileDown size={14} />
-                          Export Word
+                          Word (.doc)
                         </button>
                         <button
+                          type="button"
                           onClick={() => handlePrint(showPreviewPaper.content)}
-                          className="flex items-center gap-1.5 px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-sm font-bold shadow-md"
+                          className="flex items-center gap-1.5 px-4 py-2 bg-purple-50 border border-purple-200 text-purple-700 hover:bg-purple-100 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-2xs"
                         >
                           <Printer size={14} />
-                          Print / Save PDF
+                          Print
                         </button>
                         <button
+                          type="button"
                           onClick={() => setShowPreviewPaper(null)}
-                          className="px-4 py-2 bg-gray-150 hover:bg-gray-200 text-gray-700 rounded-xl text-sm font-bold border"
+                          className="px-4 py-2 bg-gray-800 hover:bg-gray-900 text-white font-bold rounded-xl text-xs transition-all cursor-pointer shadow-2xs"
                         >
                           Close
                         </button>
                       </div>
                     </div>
-                  </div>
+                  </div>,
+                  document.body
                 )}
               </div>
             )

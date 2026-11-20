@@ -14,6 +14,7 @@ import POAttainment from '../models/POAttainment.js'
 import LabAssessmentConfig from '../models/LabAssessmentConfig.js'
 import LabEvaluationCO from '../models/LabEvaluationCO.js'
 import LabStudentMarks from '../models/LabStudentMarks.js'
+import LabQuestionPaper from '../models/LabQuestionPaper.js'
 import Student from '../models/Student.js'
 import Enrollment from '../models/Enrollment.js'
 import Section from '../models/Section.js'
@@ -1267,7 +1268,75 @@ router.get('/teacher/question-bank', requireAuth, async (req, res) => {
       console.warn('Failed to query ArchivedQuestionBank:', archErr.message)
     }
 
-    const combinedPapers = [...activePapers, ...archivedPapers]
+    // Query Sessional / Lab Question Papers (LabQuestionPaper collection)
+    let labPapers = []
+    try {
+      const rawLabPapers = await LabQuestionPaper.find(filter)
+        .populate({
+          path: 'courseOffering',
+          model: 'CourseOffering',
+          populate: [
+            { path: 'course' },
+            { path: 'batch' },
+            { path: 'semester' },
+            { path: 'teacher', select: 'fullName email' }
+          ]
+        })
+        .lean()
+
+      const LAB_META = {
+        cpe:           { fullLabel: 'Continuous Performance Evaluation' },
+        labReport:     { fullLabel: 'Lab Report' },
+        labFinal:      { fullLabel: 'Lab Final Exam' },
+        midTerm:       { fullLabel: 'Mid Term Exam' },
+        quiz:          { fullLabel: 'Quiz Test' },
+        midQuiz:       { fullLabel: 'Mid Term Exam' },
+        presentation:  { fullLabel: 'Presentation' },
+        assignment:    { fullLabel: 'Assignment' },
+        project:       { fullLabel: 'Project / Thesis' },
+        projectReport: { fullLabel: 'Project / Thesis Report' },
+      }
+
+      labPapers = rawLabPapers
+        .filter(lp => lp.componentKey !== 'viva' && lp.componentKey !== 'attendance' && lp.content && lp.content.trim())
+        .map(lp => {
+          const meta = LAB_META[lp.componentKey] || { fullLabel: lp.componentKey }
+          let displayName = meta.fullLabel
+          if (lp.evaluationNumber) {
+            const padStr = String(lp.evaluationNumber).padStart(2, '0')
+            if (lp.componentKey === 'labReport') displayName = `Lab Report ${padStr}`
+            else if (lp.componentKey === 'cpe') displayName = `Evaluation ${padStr}`
+            else displayName = `${meta.fullLabel} ${padStr}`
+          }
+
+          return {
+            _id: String(lp._id),
+            isLabPaper: true,
+            componentKey: lp.componentKey,
+            evaluationNumber: lp.evaluationNumber,
+            assessment: {
+              _id: String(lp._id),
+              name: displayName,
+              type: lp.componentKey,
+              maxMarks: Number(lp.meta?.totalMarks) || (lp.questions?.reduce((acc, q) => acc + (Number(q.marks) || 0), 0)) || 0,
+              numQuestions: lp.questions?.length || 0,
+              _labContext: {
+                componentKey: lp.componentKey,
+                evalNum: lp.evaluationNumber
+              }
+            },
+            courseOffering: lp.courseOffering,
+            content: lp.content,
+            questions: lp.questions || [],
+            createdBy: lp.courseOffering?.teacher || { fullName: 'Course Teacher' },
+            createdAt: lp.createdAt
+          }
+        })
+    } catch (labErr) {
+      console.warn('Failed to query LabQuestionPaper for question bank:', labErr.message)
+    }
+
+    const combinedPapers = [...activePapers, ...labPapers, ...archivedPapers]
     res.status(200).json({ papers: combinedPapers })
   } catch (error) {
     res.status(500).json({ message: 'Error fetching question bank', error: error.message })
