@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, lazy, Suspense } from 'react'
+import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react'
 import { createPortal } from 'react-dom'
 import { apiService } from '../../services/apiService'
 import {
@@ -30,6 +30,44 @@ const COMPONENT_META = {
 }
 
 const ORDERED_KEYS = ['cpe', 'labReport', 'labFinal', 'midTerm', 'quiz', 'viva', 'presentation', 'attendance', 'assignment', 'project', 'projectReport']
+
+export const ASSESSMENT_SECTIONS = [
+  {
+    id: 'primary',
+    title: 'Primary Multi-Evaluation Components',
+    dotColor: 'bg-indigo-500',
+    keys: ['cpe', 'labReport'],
+    gridCls: 'grid-cols-1 lg:grid-cols-2'
+  },
+  {
+    id: 'exams',
+    title: 'Exams & Tests',
+    dotColor: 'bg-rose-500',
+    keys: ['labFinal', 'midTerm', 'quiz'],
+    gridCls: 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
+  },
+  {
+    id: 'oral',
+    title: 'Oral & Practical Assessments',
+    dotColor: 'bg-purple-500',
+    keys: ['viva', 'presentation', 'attendance'],
+    gridCls: 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
+  },
+  {
+    id: 'assignments',
+    title: 'Assignments, Project & Thesis',
+    dotColor: 'bg-blue-500',
+    keys: ['assignment', 'project', 'projectReport'],
+    gridCls: 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
+  }
+]
+
+export const getSectionForComp = (compKey) => {
+  for (const sec of ASSESSMENT_SECTIONS) {
+    if (sec.keys.includes(compKey)) return sec.id
+  }
+  return null
+}
 
 const COLOR = {
   indigo:  { bg:'bg-indigo-50',  border:'border-indigo-200',  text:'text-indigo-700',  badgeBg:'bg-indigo-100',  headerBg:'bg-indigo-600',  ring:'focus:ring-indigo-300',  togBg:'bg-indigo-600'  },
@@ -246,6 +284,9 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   const [loading, setLoading]         = useState(true)
   const [saving, setSaving]           = useState(false)
   const [error, setError]             = useState('')
+  const [errorCompKey, setErrorCompKey] = useState(null)
+  const [errorSection, setErrorSection] = useState(null)
+  const errorTimeoutRef               = useRef(null)
   const [success, setSuccess]         = useState('')
   const [openQP, setOpenQP]           = useState(null)
   const [modalEvalKey, setModalEvalKey] = useState(null)
@@ -254,6 +295,37 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   const [sessionToDelete, setSessionToDelete]           = useState(null)
   const [deletingSession, setDeletingSession]           = useState(false)
   const [midQuizConflictModal, setMidQuizConflictModal] = useState(null)
+
+  const clearError = () => {
+    if (errorTimeoutRef.current) clearTimeout(errorTimeoutRef.current)
+    setError('')
+    setErrorCompKey(null)
+    setErrorSection(null)
+  }
+
+  const triggerError = (msg, compKey = null, autoDismissMs = 8000) => {
+    if (errorTimeoutRef.current) clearTimeout(errorTimeoutRef.current)
+    setError(msg)
+    if (compKey) {
+      setErrorCompKey(compKey)
+      const secId = getSectionForComp(compKey)
+      setErrorSection(secId)
+      setTimeout(() => {
+        const el = document.getElementById(`comp-card-${compKey}`) || (secId ? document.getElementById(`section-${secId}`) : null)
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+        }
+      }, 50)
+    } else {
+      setErrorCompKey(null)
+      setErrorSection(null)
+    }
+    if (autoDismissMs) {
+      errorTimeoutRef.current = setTimeout(() => {
+        clearError()
+      }, autoDismissMs)
+    }
+  }
 
   // Background Scroll Lock when CO Mapping modal is open
   useEffect(() => {
@@ -366,7 +438,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
         components: mergedComps
       })
       setEvalCOs(cleanedMappings)
-    } catch (err) { setError(err.message || 'Failed to load') }
+    } catch (err) { triggerError(err.message || 'Failed to load') }
     finally { setLoading(false) }
   }
 
@@ -411,7 +483,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   const handleToggleComp = (key, willEnable) => {
     if (!willEnable) {
       updateComp(key, 'isEnabled', false)
-      setError('')
+      clearError()
       return
     }
 
@@ -434,12 +506,11 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
 
     if (currentEnabledSum >= 100 || currentEnabledSum + compMarks > 100) {
       const compTitle = COMPONENT_META[key]?.fullLabel || key
-      setError(`Cannot enable "${compTitle}" (${compMarks} Marks): Total allocation is already at ${currentEnabledSum}/100. To enable this, please disable an existing ${compMarks}-mark component first.`)
-      setTimeout(() => setError(''), 8000)
+      triggerError(`Cannot enable "${compTitle}" (${compMarks} Marks): Total allocation is already at ${currentEnabledSum}/100. To enable this, please disable an existing ${compMarks}-mark component first.`, key, 8000)
       return
     }
 
-    setError('')
+    clearError()
     updateComp(key, 'isEnabled', true)
   }
 
@@ -457,7 +528,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
           return c
         })
       }))
-      setError('')
+      clearError()
     } else if (choice === 'both') {
       const incomingComp = getComp(incomingKey)
       const incomingMarks = Number(incomingComp?.maxMarks) || 20
@@ -466,11 +537,10 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
         .reduce((s, c) => s + (Number(c.maxMarks) || 0), 0)
 
       if (currentEnabledSum + incomingMarks > 100) {
-        setError(`Cannot enable both: Total allocation would reach ${currentEnabledSum + incomingMarks}/100. Please reduce or disable other component(s) first.`)
-        setTimeout(() => setError(''), 8000)
+        triggerError(`Cannot enable both: Total allocation would reach ${currentEnabledSum + incomingMarks}/100. Please reduce or disable other component(s) first.`, incomingKey, 8000)
       } else {
         updateComp(incomingKey, 'isEnabled', true)
-        setError('')
+        clearError()
       }
     }
     setMidQuizConflictModal(null)
@@ -685,7 +755,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   const handleSaveAndCloseModal = async () => {
     try {
       setSaving(true)
-      setError('')
+      clearError()
 
       if (modalEvalKey) {
         const currentComp = getComp(modalEvalKey)
@@ -697,7 +767,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
         if (currentComp?.isCompleted) {
           if (activeCount < numEvals || activeCount === 0) {
             const itemType = modalEvalKey === 'labReport' ? 'reports' : 'sessions'
-            setError(`Cannot mark as completed: All ${numEvals} ${itemType} must be active. Currently ${activeCount} of ${numEvals} are active. Click "Activate All" first.`)
+            triggerError(`Cannot mark as completed: All ${numEvals} ${itemType} must be active. Currently ${activeCount} of ${numEvals} are active. Click "Activate All" first.`, modalEvalKey, 8000)
             setSaving(false)
             return
           }
@@ -729,7 +799,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
       setShowUnsavedConfirm(false)
       await loadAll()
     } catch (e) {
-      setError(e.message || 'Failed to save configuration')
+      triggerError(e.message || 'Failed to save configuration', modalEvalKey)
     } finally {
       setSaving(false)
     }
@@ -787,7 +857,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
     if (!sessionToDelete) return
     try {
       setDeletingSession(true)
-      setError('')
+      clearError()
       const res = await apiService.deleteLabSession(offering._id, sessionToDelete.key, sessionToDelete.n)
       if (res?.config) setConfig(res.config)
       if (res?.mappings) {
@@ -803,7 +873,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
       setSessionToDelete(null)
       await loadAll()
     } catch (err) {
-      setError(err.message || 'Failed to delete session')
+      triggerError(err.message || 'Failed to delete session', sessionToDelete?.key)
     } finally {
       setDeletingSession(false)
     }
@@ -863,8 +933,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
       const compTitle = compKey === 'labReport' ? 'Lab Report' : 'Continuous Performance Evaluation (CPE)'
       const detailsBtn = compKey === 'labReport' ? 'Report Details' : 'Evaluation Details'
       const sessLabel = getSessionLabel(compKey, removing, true)
-      setError(`Cannot reduce sessions: ${sessLabel} is currently active in ${compTitle}. You already have ${activeCount} active session(s). To reduce below this, please open "${detailsBtn}" and delete or deactivate sessions first.`)
-      setTimeout(() => setError(''), 7000)
+      triggerError(`Cannot reduce sessions: ${sessLabel} is currently active in ${compTitle}. You already have ${activeCount} active session(s). To reduce below this, please open "${detailsBtn}" and delete or deactivate sessions first.`, compKey, 7000)
       return
     }
 
@@ -942,11 +1011,11 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   }
 
   const handleSave = async () => {
-    setError(''); setSuccess(''); setSaving(true)
+    clearError(); setSuccess(''); setSaving(true)
     try {
       const enabledSum = (config.components || []).filter(c => c.isEnabled).reduce((s, c) => s + (Number(c.maxMarks) || 0), 0)
       if (Math.abs(enabledSum - 100) > 0.01) {
-        setError('Enabled components must sum to 100. Current: ' + enabledSum)
+        triggerError('Enabled components must sum to 100. Current: ' + enabledSum, null)
         setSaving(false); return
       }
 
@@ -962,7 +1031,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
             if (activeCount < numEvals || activeCount === 0) {
               const itemType = comp.key === 'labReport' ? 'reports' : 'sessions'
               const detailsBtn = comp.key === 'labReport' ? 'Report Details' : 'Evaluation Details'
-              setError(`Cannot mark as completed: All ${numEvals} ${itemType} must be active. Currently ${activeCount} of ${numEvals} are active. Open "${detailsBtn}" to activate all ${itemType} first.`)
+              triggerError(`Cannot mark as completed: All ${numEvals} ${itemType} must be active. Currently ${activeCount} of ${numEvals} are active. Open "${detailsBtn}" to activate all ${itemType} first.`, comp.key, 8000)
               setSaving(false)
               return
             }
@@ -982,7 +1051,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
       await apiService.saveLabEvaluationCO(offering._id, validEvalCOs)
       setSuccess('Lab assessment config saved!'); setTimeout(() => setSuccess(''), 3000)
       if (onConfigSaved) onConfigSaved()
-    } catch (err) { setError(err.message || 'Failed to save') }
+    } catch (err) { triggerError(err.message || 'Failed to save') }
     finally { setSaving(false) }
   }
 
@@ -1073,8 +1142,8 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
         </div>
       </div>
 
-      {/* Prominent Alert Banner if Error exists */}
-      {error && (
+      {/* Prominent Alert Banner for General/Page-Level Errors */}
+      {error && !errorSection && (
         <div className="bg-red-50 border-2 border-red-200 text-red-800 p-4 rounded-2xl flex items-center justify-between gap-3 shadow-xs animate-shake">
           <div className="flex items-center gap-2.5 min-w-0">
             <AlertCircle size={18} className="text-red-600 shrink-0" />
@@ -1082,7 +1151,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
           </div>
           <button
             type="button"
-            onClick={() => setError('')}
+            onClick={clearError}
             className="text-red-500 hover:text-red-800 p-1 rounded-lg hover:bg-red-100 transition-colors cursor-pointer shrink-0"
             title="Dismiss"
           >
@@ -1101,9 +1170,18 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
           const isRubric  = comp.scoringMode === 'rubric'
           const numEvals  = comp.numEvaluations || 1
           const perEvalMax = meta.multiEval && numEvals > 0 ? (comp.maxMarks / numEvals).toFixed(1) : null
+          const isErrorTarget = errorCompKey === key
 
           return (
-            <div key={key} className={'bg-white rounded-2xl shadow-md border flex flex-col overflow-hidden transition-shadow hover:shadow-lg ' + (comp.isEnabled ? cls.border : 'border-gray-200')}>
+            <div
+              key={key}
+              id={`comp-card-${key}`}
+              className={'bg-white rounded-2xl shadow-md border flex flex-col overflow-hidden transition-all duration-300 ' +
+                (isErrorTarget
+                  ? 'ring-2 ring-red-400 border-red-400 shadow-md shadow-red-100 '
+                  : comp.isEnabled ? cls.border : 'border-gray-200') +
+                ' hover:shadow-lg'}
+            >
 
               {/* Card Header */}
               <div className={'p-4 flex items-center justify-between gap-2 ' + (comp.isEnabled ? cls.bg : 'bg-gray-50/60')}>
@@ -1323,11 +1401,11 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                                 if (activeCount < numEvals || activeCount === 0) {
                                   const itemType = key === 'labReport' ? 'reports' : 'sessions'
                                   const detailsBtn = key === 'labReport' ? 'Report Details' : 'Evaluation Details'
-                                  setError(`Cannot mark as completed: All ${numEvals} ${itemType} must be active. Currently ${activeCount} of ${numEvals} are active. Open "${detailsBtn}" to activate all ${itemType} first.`)
+                                  triggerError(`Cannot mark as completed: All ${numEvals} ${itemType} must be active. Currently ${activeCount} of ${numEvals} are active. Open "${detailsBtn}" to activate all ${itemType} first.`, key, 8000)
                                   return
                                 }
                               }
-                              setError('')
+                              clearError()
                               updateComp(key, 'isCompleted', willCheck)
                             }}
                             className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
@@ -1351,45 +1429,39 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
 
         return (
           <div className="space-y-6">
-            {/* Row 1: Continuous Performance Evaluation & Lab Report (2 wider columns) */}
-            <div>
-              <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-indigo-500"></span> Primary Multi-Evaluation Components
-              </div>
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                {['cpe', 'labReport'].map(renderCard)}
-              </div>
-            </div>
+            {ASSESSMENT_SECTIONS.map(sec => {
+              const isTargetSection = error && errorSection === sec.id
 
-            {/* Row 2: Exams & Tests (3 columns) */}
-            <div>
-              <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-rose-500"></span> Exams &amp; Tests
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {['labFinal', 'midTerm', 'quiz'].map(renderCard)}
-              </div>
-            </div>
+              return (
+                <div key={sec.id} id={`section-${sec.id}`} className="transition-all scroll-mt-24">
+                  <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                    <span className={`w-2 h-2 rounded-full ${sec.dotColor}`}></span> {sec.title}
+                  </div>
 
-            {/* Row 3: Oral & Practical Assessments (3 columns) */}
-            <div>
-              <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-purple-500"></span> Oral &amp; Practical Assessments
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {['viva', 'presentation', 'attendance'].map(renderCard)}
-              </div>
-            </div>
+                  {/* Contextual section error alert */}
+                  {isTargetSection && (
+                    <div className="mb-3.5 flex items-center justify-between gap-3 p-3.5 bg-red-50 border-2 border-red-200 rounded-2xl text-red-800 shadow-xs animate-fadeIn">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <AlertCircle size={18} className="text-red-600 shrink-0" />
+                        <span className="text-xs sm:text-sm font-bold leading-relaxed">{error}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={clearError}
+                        className="text-red-500 hover:text-red-800 p-1 rounded-lg hover:bg-red-100 transition-colors cursor-pointer shrink-0"
+                        title="Dismiss"
+                      >
+                        <X size={15} />
+                      </button>
+                    </div>
+                  )}
 
-            {/* Row 4: Assignments, Project & Thesis (3 columns) */}
-            <div>
-              <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-blue-500"></span> Assignments, Project &amp; Thesis
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {['assignment', 'project', 'projectReport'].map(renderCard)}
-              </div>
-            </div>
+                  <div className={`grid ${sec.gridCls} gap-5`}>
+                    {sec.keys.map(renderCard)}
+                  </div>
+                </div>
+              )
+            })}
           </div>
         )
       })()}
@@ -1730,11 +1802,11 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                               .filter(n => getEvalCO(key, n).isActive === true).length
                             if (activeCount < numEvals || activeCount === 0) {
                               const itemType = key === 'labReport' ? 'reports' : 'sessions'
-                              setError(`Cannot mark as completed: All ${numEvals} ${itemType} must be active. Currently ${activeCount} of ${numEvals} are active. Click "Activate All" first.`)
+                              triggerError(`Cannot mark as completed: All ${numEvals} ${itemType} must be active. Currently ${activeCount} of ${numEvals} are active. Click "Activate All" first.`, key, 8000)
                               return
                             }
                           }
-                          setError('')
+                          clearError()
                           updateComp(key, 'isCompleted', willCheck)
                         }}
                         className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
