@@ -244,7 +244,18 @@ export const smartUpdateCriterion = (currentList = [], idx, field, value, totalM
   if (!updated[idx]) return updated
 
   if (field === 'weight') {
-    const numWeight = Math.max(0, Math.min(100, Number(value) || 0))
+    let cleanVal = value
+    if (typeof cleanVal === 'string') {
+      cleanVal = cleanVal.trim()
+      if (cleanVal.length > 1 && cleanVal.startsWith('0') && !cleanVal.startsWith('0.')) {
+        cleanVal = cleanVal.replace(/^0+/, '') || '0'
+      }
+    }
+    if (cleanVal === '') {
+      updated[idx] = { ...updated[idx], weight: '', maxScore: '' }
+      return updated
+    }
+    const numWeight = Math.max(0, Math.min(100, Number(cleanVal) || 0))
     const rawPts = (numWeight / 100) * totalMarks
     const maxScore = Math.round(rawPts * 10) / 10
     updated[idx] = {
@@ -253,7 +264,18 @@ export const smartUpdateCriterion = (currentList = [], idx, field, value, totalM
       maxScore: Number.isInteger(maxScore) ? maxScore : maxScore
     }
   } else if (field === 'maxScore') {
-    const numScore = Math.max(0, Number(value) || 0)
+    let cleanVal = value
+    if (typeof cleanVal === 'string') {
+      cleanVal = cleanVal.trim()
+      if (cleanVal.length > 1 && cleanVal.startsWith('0') && !cleanVal.startsWith('0.')) {
+        cleanVal = cleanVal.replace(/^0+/, '') || '0'
+      }
+    }
+    if (cleanVal === '') {
+      updated[idx] = { ...updated[idx], maxScore: '', weight: '' }
+      return updated
+    }
+    const numScore = Math.max(0, Number(cleanVal) || 0)
     const weight = totalMarks > 0 ? Math.round((numScore / totalMarks) * 100) : updated[idx].weight
     updated[idx] = {
       ...updated[idx],
@@ -614,13 +636,22 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   }
 
   const updateCompMaxMarks = (key, newMax) => {
-    const numMax = Number(newMax) || 0
+    let cleanVal = newMax
+    if (typeof cleanVal === 'string') {
+      cleanVal = cleanVal.trim()
+      if (cleanVal.length > 1 && cleanVal.startsWith('0') && !cleanVal.startsWith('0.')) {
+        cleanVal = cleanVal.replace(/^0+/, '') || '0'
+      }
+    }
+    const numMax = cleanVal === '' ? '' : Math.max(0, Math.min(100, Number(cleanVal) || 0))
+    const calcMax = Number(numMax) || 0
+
     setConfig(prev => ({
       ...prev,
       components: prev.components.map(c => {
         if (c.key !== key) return c
         const updatedCriteria = (c.rubricCriteria || []).map(cr => {
-          const rawPts = ((Number(cr.weight) || 0) / 100) * numMax
+          const rawPts = ((Number(cr.weight) || 0) / 100) * calcMax
           const maxScore = Math.round(rawPts * 10) / 10
           return {
             ...cr,
@@ -1080,6 +1111,16 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   const handleSave = async () => {
     clearError(); setSuccess(''); setSaving(true)
     try {
+      // Check for blank or 0 maxMarks on enabled components
+      for (const comp of (config.components || [])) {
+        if (comp.isEnabled && (comp.maxMarks === '' || comp.maxMarks === null || comp.maxMarks === undefined || Number(comp.maxMarks) <= 0)) {
+          const compTitle = COMPONENT_META[comp.key]?.fullLabel || comp.name || comp.key
+          triggerError(`Please enter valid Max Marks for "${compTitle}". Max Marks cannot be blank or 0.`, comp.key, 8000)
+          setSaving(false)
+          return
+        }
+      }
+
       const enabledSum = (config.components || []).filter(c => c.isEnabled).reduce((s, c) => s + (Number(c.maxMarks) || 0), 0)
       if (Math.abs(enabledSum - 100) > 0.01) {
         triggerError('Enabled components must sum to 100. Current: ' + enabledSum, null)
@@ -1277,9 +1318,19 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                   <div className="flex items-center gap-2 sm:gap-2.5 flex-nowrap pb-0.5">
                     <div className="flex items-center gap-1.5 shrink-0">
                       <label className="text-xs text-gray-500 font-semibold whitespace-nowrap">Max Marks</label>
-                      <input type="number" min="0" max="100" value={comp.maxMarks}
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={comp.maxMarks ?? ''}
+                        placeholder="0"
                         onChange={e => updateCompMaxMarks(key, e.target.value)}
-                        className={'w-14 px-1.5 py-1 text-sm font-extrabold border rounded-lg text-center focus:outline-none focus:ring-2 ' + cls.border + ' ' + cls.ring} />
+                        className={'w-14 px-1.5 py-1 text-sm font-extrabold border rounded-lg text-center focus:outline-none focus:ring-2 ' +
+                          (comp.isEnabled && (comp.maxMarks === '' || comp.maxMarks === null || comp.maxMarks === undefined || Number(comp.maxMarks) <= 0)
+                            ? 'border-amber-400 bg-amber-50 ring-2 ring-amber-300 text-amber-900'
+                            : cls.border + ' ' + cls.ring)}
+                        title={comp.isEnabled && (comp.maxMarks === '' || Number(comp.maxMarks) <= 0) ? 'Max marks required. Please enter marks.' : ''}
+                      />
                     </div>
 
                     {meta.multiEval && (

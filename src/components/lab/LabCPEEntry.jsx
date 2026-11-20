@@ -346,14 +346,20 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
     // Only allow valid decimal digits (prevent letters, symbols)
     if (!/^\d*\.?\d*$/.test(rawVal)) return
 
-    const numVal = Number(rawVal)
+    // Strip leading zeroes e.g. "015" -> "15" (keep "0" or "0.5")
+    let cleanedVal = rawVal.trim()
+    if (cleanedVal.length > 1 && cleanedVal.startsWith('0') && !cleanedVal.startsWith('0.')) {
+      cleanedVal = cleanedVal.replace(/^0+/, '') || '0'
+    }
+
+    const numVal = Number(cleanedVal)
     if (!isNaN(numVal)) {
       if (numVal < 0) return
       if (numVal > perEvalMax) {
         // STRICT VALIDATION: do not allow entering or displaying greater than perEvalMax!
         return
       }
-      handleDirectTotalChange(studentId, evalNum, rawVal)
+      handleDirectTotalChange(studentId, evalNum, cleanedVal)
     }
   }
 
@@ -362,7 +368,12 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
     const criteria = getCriteriaForEval(evalNum)
     const critObj = criteria.find(c => c.name === critName)
     const critMax = critObj ? (critObj.maxScore || critObj.pts || 100) : perEvalMax
-    const numericVal = value === '' ? 0 : Math.min(critMax, Math.max(0, Number(value)))
+
+    let cleanVal = String(value).trim()
+    if (cleanVal.length > 1 && cleanVal.startsWith('0') && !cleanVal.startsWith('0.')) {
+      cleanVal = cleanVal.replace(/^0+/, '') || '0'
+    }
+    const numericVal = cleanVal === '' ? '' : Math.min(critMax, Math.max(0, Number(cleanVal)))
 
     setMarks(prev => {
       const stuEvals = prev[studentId] || {}
@@ -371,15 +382,16 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
 
       const existingIdx = oldScores.findIndex(c => c.criterionName === critName)
       let newScores = [...oldScores]
-      const scoreToStore = value === '' ? '' : (String(value).endsWith('.') ? value : numericVal)
+      const scoreToStore = cleanVal === '' ? '' : (String(cleanVal).endsWith('.') ? cleanVal : numericVal)
       if (existingIdx >= 0) {
         newScores[existingIdx] = { ...newScores[existingIdx], score: scoreToStore }
       } else {
         newScores.push({ criterionName: critName, score: scoreToStore })
       }
 
+      const hasAny = newScores.some(c => c.score !== '' && c.score !== null && c.score !== undefined)
       const newTotal = newScores.reduce((s, c) => s + (Number(c.score) || 0), 0)
-      const roundedTotal = Math.min(perEvalMax, Math.round(newTotal * 10) / 10)
+      const roundedTotal = hasAny ? Math.min(perEvalMax, Math.round(newTotal * 10) / 10) : ''
 
       const updated = {
         ...prev,
@@ -431,18 +443,23 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
     // Only allow valid decimal digits
     if (!/^\d*\.?\d*$/.test(rawVal)) return
 
+    let cleanedVal = rawVal.trim()
+    if (cleanedVal.length > 1 && cleanedVal.startsWith('0') && !cleanedVal.startsWith('0.')) {
+      cleanedVal = cleanedVal.replace(/^0+/, '') || '0'
+    }
+
     const criteria = getCriteriaForEval(evalNum)
     const critObj = criteria.find(c => c.name === critName)
     const critMax = critObj ? (critObj.maxScore || critObj.pts || 100) : perEvalMax
 
-    const numVal = Number(rawVal)
+    const numVal = Number(cleanedVal)
     if (!isNaN(numVal)) {
       if (numVal < 0) return
       if (numVal > critMax) {
         // STRICT VALIDATION: do not allow entering greater than criterion max!
         return
       }
-      handleCriterionChange(studentId, evalNum, critName, rawVal)
+      handleCriterionChange(studentId, evalNum, critName, cleanedVal)
     }
   }
 

@@ -92,11 +92,15 @@ const ComprehensiveMarksEntry = ({
   }, [students, assessments]);
 
   const updateMark = (studentId, key, value) => {
+    let cleanVal = String(value).trim();
+    if (cleanVal.length > 1 && cleanVal.startsWith('0') && !cleanVal.startsWith('0.')) {
+      cleanVal = cleanVal.replace(/^0+/, '') || '0';
+    }
     setMarks((prev) => ({
       ...prev,
       [studentId]: {
         ...prev[studentId],
-        [key]: value === "" ? "" : parseFloat(value) || 0,
+        [key]: cleanVal === "" ? "" : parseFloat(cleanVal) || 0,
       },
     }));
   };

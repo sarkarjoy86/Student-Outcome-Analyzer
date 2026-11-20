@@ -235,14 +235,20 @@ export default function LabOtherMarksEntry({ offering, students = [], initialCom
     // Only allow valid decimal digits
     if (!/^\d*\.?\d*$/.test(trimmed)) return
 
-    const num = Number(trimmed)
+    // Strip leading zeroes e.g. "015" -> "15" (keep "0" or "0.5")
+    let cleaned = trimmed
+    if (cleaned.length > 1 && cleaned.startsWith('0') && !cleaned.startsWith('0.')) {
+      cleaned = cleaned.replace(/^0+/, '') || '0'
+    }
+
+    const num = Number(cleaned)
     if (isNaN(num)) return
     if (num < 0 || num > maxMarks) {
       // STRICT VALIDATION: do not allow entering or displaying greater than maxMarks!
       return
     }
 
-    const finalScore = String(rawValue).endsWith('.') ? rawValue : num
+    const finalScore = String(cleaned).endsWith('.') ? cleaned : num
 
     setMarks(prev => {
       const currentCompMarks = prev[selectedCompKey] || {}
@@ -449,14 +455,14 @@ export default function LabOtherMarksEntry({ offering, students = [], initialCom
               const isAbsent = Boolean(item?.isAbsent) || String(item?.score).trim().toUpperCase() === 'A'
               const val = isAbsent ? 'A' : (item?.score ?? '')
 
-              let displayStatus = <span className="text-gray-300 text-xs">—</span>
+              let displayStatus = <span className="text-amber-500 font-semibold text-xs">Not Entered</span>
               if (isAbsent) {
                 displayStatus = (
                   <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-red-100 text-red-700 border border-red-200">
                     Absent (0)
                   </span>
                 )
-              } else if (val !== '') {
+              } else if (val !== '' && val !== null && val !== undefined) {
                 displayStatus = (
                   <span className="font-bold text-emerald-700">
                     {val} / {selectedComp.maxMarks}

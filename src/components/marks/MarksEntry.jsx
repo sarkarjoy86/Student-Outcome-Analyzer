@@ -40,11 +40,15 @@ const MarksEntry = ({
   }, [students, questions]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const updateMark = (studentId, questionName, value) => {
+    let cleanVal = String(value).trim()
+    if (cleanVal.length > 1 && cleanVal.startsWith('0') && !cleanVal.startsWith('0.')) {
+      cleanVal = cleanVal.replace(/^0+/, '') || '0'
+    }
     setMarks((prev) => ({
       ...prev,
       [studentId]: {
         ...prev[studentId],
-        [questionName]: value === '' ? '' : parseFloat(value) || 0,
+        [questionName]: cleanVal === '' ? '' : parseFloat(cleanVal) || 0,
       },
     }))
   }
