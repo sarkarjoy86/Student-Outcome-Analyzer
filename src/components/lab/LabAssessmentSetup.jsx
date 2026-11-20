@@ -20,17 +20,16 @@ const COMPONENT_META = {
   labReport:     { label: 'Lab Report',              fullLabel: 'Lab Report',                         multiEval: true,  hasQP: true,  icon: FileText,        color: 'teal',    desc: 'Weekly lab report submission and assessment' },
   labFinal:      { label: 'Lab Final',               fullLabel: 'Lab Final Exam',                     multiEval: false, hasQP: true,  icon: GraduationCap,   color: 'rose',    desc: 'End-of-semester lab practical examination' },
   midTerm:       { label: 'Mid Term',                fullLabel: 'Mid Term Exam',                      multiEval: false, hasQP: true,  icon: BookOpen,        color: 'orange',  desc: 'Mid-term practical or written examination' },
-  quiz:          { label: 'Quiz',                    fullLabel: 'Quiz',                               multiEval: false, hasQP: true,  icon: HelpCircle,      color: 'amber',   desc: 'Lab quiz or class test evaluation' },
+  quiz:          { label: 'Quiz Test',               fullLabel: 'Quiz Test',                          multiEval: false, hasQP: true,  icon: HelpCircle,      color: 'amber',   desc: 'Lab quiz or class test evaluation' },
   viva:          { label: 'Viva-Voce',               fullLabel: 'Viva-Voce',                          multiEval: false, hasQP: true,  icon: Users,           color: 'purple',  desc: 'Oral examination — teacher question bank' },
   presentation:  { label: 'Presentation',            fullLabel: 'Presentation',                       multiEval: false, hasQP: true,  icon: Presentation,    color: 'cyan',    desc: 'Lab presentation or oral project defense' },
   attendance:    { label: 'Attendance',              fullLabel: 'Attendance',                         multiEval: false, hasQP: false, icon: CheckSquare,     color: 'green',   desc: 'Lab attendance marks' },
   assignment:    { label: 'Assignment',              fullLabel: 'Assignment',                         multiEval: false, hasQP: true,  icon: Award,           color: 'yellow',  desc: 'Lab assignment / practical tasks' },
   project:       { label: 'Project / Thesis',        fullLabel: 'Project / Thesis',                   multiEval: false, hasQP: true,  icon: Target,          color: 'blue',    desc: 'Mini/major project or thesis work' },
   projectReport: { label: 'Project / Thesis Report', fullLabel: 'Project / Thesis Report',            multiEval: false, hasQP: true,  icon: FileSpreadsheet, color: 'emerald', desc: 'Project or thesis report submission' },
-  midQuiz:       { label: 'Mid / Quiz',              fullLabel: 'Mid Term / Quiz',                    multiEval: false, hasQP: true,  icon: BookOpen,        color: 'orange',  desc: 'Mid-term practical test or quiz' },
 }
 
-const ORDERED_KEYS = ['cpe', 'labReport', 'labFinal', 'midTerm', 'quiz', 'viva', 'presentation', 'attendance', 'assignment', 'project', 'projectReport', 'midQuiz']
+const ORDERED_KEYS = ['cpe', 'labReport', 'labFinal', 'midTerm', 'quiz', 'viva', 'presentation', 'attendance', 'assignment', 'project', 'projectReport']
 
 const COLOR = {
   indigo:  { bg:'bg-indigo-50',  border:'border-indigo-200',  text:'text-indigo-700',  badgeBg:'bg-indigo-100',  headerBg:'bg-indigo-600',  ring:'focus:ring-indigo-300',  togBg:'bg-indigo-600'  },
@@ -254,6 +253,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   const [showUnsavedConfirm, setShowUnsavedConfirm]     = useState(false)
   const [sessionToDelete, setSessionToDelete]           = useState(null)
   const [deletingSession, setDeletingSession]           = useState(false)
+  const [midQuizConflictModal, setMidQuizConflictModal] = useState(null)
 
   // Background Scroll Lock when CO Mapping modal is open
   useEffect(() => {
@@ -281,30 +281,59 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
         apiService.getLabEvaluationCO(offering._id),
       ])
       const rawComps = configData?.config?.components || []
-      const existingKeys = rawComps.map(c => c.key)
+      
+      // Check if legacy midQuiz exists and was enabled
+      const legacyMidQuiz = rawComps.find(c => c.key === 'midQuiz')
+      const midQuizWasActive = legacyMidQuiz ? Boolean(legacyMidQuiz.isEnabled) : false
 
       const allDefaultComps = [
         { key: 'cpe',           name: 'CPE',                     maxMarks: 20, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
         { key: 'labReport',     name: 'Lab Report',              maxMarks: 10, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
         { key: 'labFinal',      name: 'Lab Final Exam',          maxMarks: 30, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-        { key: 'midTerm',       name: 'Mid Term Exam',           maxMarks: 20, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-        { key: 'quiz',          name: 'Quiz',                    maxMarks: 20, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'midTerm',       name: 'Mid Term Exam',           maxMarks: 20, isEnabled: midQuizWasActive, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'quiz',          name: 'Quiz Test',               maxMarks: 20, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
         { key: 'viva',          name: 'Viva-Voce',               maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
         { key: 'presentation',  name: 'Presentation',            maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
         { key: 'attendance',    name: 'Attendance',              maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
         { key: 'assignment',    name: 'Assignment',              maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-        { key: 'project',       name: 'Project / Thesis',        maxMarks: 20, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'project',       name: 'Project / Thesis',        maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
         { key: 'projectReport', name: 'Project / Thesis Report', maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
       ]
 
-      const mergedComps = rawComps.map(c => {
-        if (c.key === 'project' && (c.name === 'Project' || !c.name)) {
-          return { ...c, name: 'Project / Thesis' }
+      // Filter out midQuiz so it is completely removed from the active configuration
+      let mergedComps = rawComps.filter(c => c.key !== 'midQuiz').map(c => {
+        if (c.key === 'project') {
+          return { ...c, name: 'Project / Thesis', maxMarks: (c.maxMarks === 0 || c.maxMarks === 20) ? 10 : (c.maxMarks || 10) }
+        }
+        if (c.key === 'quiz') {
+          return { ...c, name: 'Quiz Test', maxMarks: c.maxMarks || 20 }
+        }
+        if (c.key === 'midTerm') {
+          return { ...c, name: 'Mid Term Exam', maxMarks: c.maxMarks || 20 }
+        }
+        if (['viva', 'presentation', 'attendance', 'assignment', 'projectReport'].includes(c.key)) {
+          if (!c.maxMarks || c.maxMarks === 0) {
+            return { ...c, maxMarks: 10 }
+          }
         }
         return c
       })
 
-      // Merge missing components from allDefaultComps
+      // If midQuiz was active, transfer its active status, maxMarks, and CO to midTerm
+      if (midQuizWasActive) {
+        const midTermIdx = mergedComps.findIndex(c => c.key === 'midTerm')
+        if (midTermIdx >= 0) {
+          mergedComps[midTermIdx] = {
+            ...mergedComps[midTermIdx],
+            isEnabled: true,
+            maxMarks: legacyMidQuiz.maxMarks || 20,
+            co: legacyMidQuiz.co || mergedComps[midTermIdx].co || ''
+          }
+        }
+      }
+
+      // Merge any missing components from allDefaultComps
+      const existingKeys = mergedComps.map(c => c.key)
       allDefaultComps.forEach(dc => {
         if (!existingKeys.includes(dc.key)) {
           mergedComps.push(dc)
@@ -372,6 +401,74 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   }
   const updateComp = (key, field, value) =>
     setConfig(prev => ({ ...prev, components: prev.components.map(c => c.key === key ? { ...c, [field]: value } : c) }))
+
+  const handleToggleComp = (key, willEnable) => {
+    if (!willEnable) {
+      updateComp(key, 'isEnabled', false)
+      setError('')
+      return
+    }
+
+    // 1. Conflict check: Mid Term vs Quiz Test
+    if (key === 'quiz' && getComp('midTerm')?.isEnabled) {
+      setMidQuizConflictModal({ incomingKey: 'quiz', activeKey: 'midTerm' })
+      return
+    }
+    if (key === 'midTerm' && getComp('quiz')?.isEnabled) {
+      setMidQuizConflictModal({ incomingKey: 'midTerm', activeKey: 'quiz' })
+      return
+    }
+
+    // 2. 100 Marks Cap check
+    const comp = getComp(key)
+    const compMarks = Number(comp?.maxMarks) || (['midTerm', 'quiz'].includes(key) ? 20 : 10)
+    const currentEnabledSum = (config?.components || [])
+      .filter(c => c.isEnabled && c.key !== key)
+      .reduce((s, c) => s + (Number(c.maxMarks) || 0), 0)
+
+    if (currentEnabledSum >= 100 || currentEnabledSum + compMarks > 100) {
+      const compTitle = COMPONENT_META[key]?.fullLabel || key
+      setError(`Cannot enable "${compTitle}" (${compMarks} Marks): Total allocation is already at ${currentEnabledSum}/100. To enable this, please disable an existing ${compMarks}-mark component first.`)
+      setTimeout(() => setError(''), 8000)
+      return
+    }
+
+    setError('')
+    updateComp(key, 'isEnabled', true)
+  }
+
+  const handleResolveMidQuizConflict = (choice) => {
+    if (!midQuizConflictModal) return
+    const { incomingKey, activeKey } = midQuizConflictModal
+
+    if (choice === 'switch') {
+      // Turn off activeKey, turn on incomingKey
+      setConfig(prev => ({
+        ...prev,
+        components: prev.components.map(c => {
+          if (c.key === activeKey) return { ...c, isEnabled: false }
+          if (c.key === incomingKey) return { ...c, isEnabled: true }
+          return c
+        })
+      }))
+      setError('')
+    } else if (choice === 'both') {
+      const incomingComp = getComp(incomingKey)
+      const incomingMarks = Number(incomingComp?.maxMarks) || 20
+      const currentEnabledSum = (config?.components || [])
+        .filter(c => c.isEnabled && c.key !== incomingKey)
+        .reduce((s, c) => s + (Number(c.maxMarks) || 0), 0)
+
+      if (currentEnabledSum + incomingMarks > 100) {
+        setError(`Cannot enable both: Total allocation would reach ${currentEnabledSum + incomingMarks}/100. Please reduce or disable other component(s) first.`)
+        setTimeout(() => setError(''), 8000)
+      } else {
+        updateComp(incomingKey, 'isEnabled', true)
+        setError('')
+      }
+    }
+    setMidQuizConflictModal(null)
+  }
 
   const updateCompMaxMarks = (key, newMax) => {
     const numMax = Number(newMax) || 0
@@ -995,7 +1092,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                     <p className="text-[11px] text-gray-500 mt-0.5 truncate">{meta.desc}</p>
                   </div>
                 </div>
-                <Toggle checked={comp.isEnabled} onChange={v => updateComp(key, 'isEnabled', v)} togBg={cls.togBg} />
+                <Toggle checked={comp.isEnabled} onChange={v => handleToggleComp(key, v)} togBg={cls.togBg} />
               </div>
 
               {/* Card Body */}
@@ -1225,7 +1322,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                 <span className="w-2 h-2 rounded-full bg-rose-500"></span> Exams &amp; Tests
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {(getComp('midQuiz')?.isEnabled ? ['labFinal', 'midTerm', 'quiz', 'midQuiz'] : ['labFinal', 'midTerm', 'quiz']).map(renderCard)}
+                {['labFinal', 'midTerm', 'quiz'].map(renderCard)}
               </div>
             </div>
 
@@ -1707,6 +1804,72 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                   </div>
                 </div>
               )}
+            </div>
+          )
+        })(),
+        document.body
+      )}
+
+      {/* ── Mid Term vs Quiz Conflict Modal ── */}
+      {midQuizConflictModal && typeof document !== 'undefined' && createPortal(
+        (() => {
+          const incomingMeta = COMPONENT_META[midQuizConflictModal.incomingKey] || {}
+          const activeMeta = COMPONENT_META[midQuizConflictModal.activeKey] || {}
+
+          return (
+            <div
+              className="fixed inset-0 z-[100000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs animate-fadeIn"
+              onClick={() => setMidQuizConflictModal(null)}
+            >
+              <div
+                className="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-lg w-full p-6 space-y-4 animate-scaleUp"
+                onClick={e => e.stopPropagation()}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                    <BookOpen size={24} />
+                  </div>
+                  <div>
+                    <h4 className="text-base font-extrabold text-gray-900">
+                      Mid Term Exam &amp; Quiz Test Selection
+                    </h4>
+                    <p className="text-xs text-gray-500 mt-0.5">Assessment Evaluation Strategy</p>
+                  </div>
+                </div>
+
+                <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-4 text-xs text-amber-900 space-y-2 leading-relaxed">
+                  <p className="font-bold">
+                    Normally, sessional and lab courses take either a Mid Term Exam (20 Marks) or a Quiz Test (20 Marks), but not both.
+                  </p>
+                  <p className="text-amber-800">
+                    You already have <span className="font-extrabold text-amber-950 underline">{activeMeta.fullLabel}</span> active. Would you like to switch to <span className="font-extrabold text-amber-950 underline">{incomingMeta.fullLabel}</span>, or do you specifically want to take both?
+                  </p>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setMidQuizConflictModal(null)}
+                    className="px-4 py-2.5 text-xs font-bold text-gray-600 hover:bg-gray-100 rounded-xl transition-colors cursor-pointer border border-gray-200 text-center"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleResolveMidQuizConflict('both')}
+                    className="px-4 py-2.5 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition-colors cursor-pointer border border-indigo-200 text-center"
+                  >
+                    Take Both
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleResolveMidQuizConflict('switch')}
+                    className="px-5 py-2.5 text-xs font-extrabold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl shadow transition-all cursor-pointer text-center"
+                  >
+                    Switch to {incomingMeta.label}
+                  </button>
+                </div>
+              </div>
             </div>
           )
         })(),
