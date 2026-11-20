@@ -295,6 +295,9 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   const [sessionToDelete, setSessionToDelete]           = useState(null)
   const [deletingSession, setDeletingSession]           = useState(false)
   const [midQuizConflictModal, setMidQuizConflictModal] = useState(null)
+  const [allLabMarks, setAllLabMarks]                   = useState([])
+  const [disableCompModal, setDisableCompModal]         = useState(null)
+  const [deletingCompMarks, setDeletingCompMarks]       = useState(false)
 
   const clearError = () => {
     if (errorTimeoutRef.current) clearTimeout(errorTimeoutRef.current)
@@ -346,12 +349,16 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   useEffect(() => { if (offering?._id) loadAll() }, [offering?._id])
 
   const loadAll = async () => {
-    setLoading(true); setError('')
+    setLoading(true); clearError()
     try {
-      const [configData, evalCOData] = await Promise.all([
+      const [configData, evalCOData, marksRes] = await Promise.all([
         apiService.getLabConfig(offering._id),
         apiService.getLabEvaluationCO(offering._id),
+        apiService.getLabMarks(offering._id),
       ])
+      if (marksRes?.marks) {
+        setAllLabMarks(marksRes.marks)
+      }
       const rawComps = configData?.config?.components || []
       
       // Check if legacy midQuiz exists and was enabled
@@ -480,8 +487,38 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   const updateComp = (key, field, value) =>
     setConfig(prev => ({ ...prev, components: prev.components.map(c => c.key === key ? { ...c, [field]: value } : c) }))
 
+  const getStudentMarksCountForComp = compKey => {
+    if (!allLabMarks || allLabMarks.length === 0) return 0
+    let count = 0
+    allLabMarks.forEach(doc => {
+      const cs = (doc.componentScores || []).find(c => c.componentKey === compKey)
+      if (!cs) return
+      if (['cpe', 'labReport'].includes(compKey)) {
+        const hasScore = (cs.evaluationScores || []).some(
+          ev => ev.isAbsent || (ev.totalScore !== undefined && ev.totalScore !== null && Number(ev.totalScore) > 0)
+        )
+        if (hasScore) count++
+      } else {
+        if (cs.isAbsent || (cs.directScore !== null && cs.directScore !== undefined && cs.directScore !== '')) {
+          count++
+        }
+      }
+    })
+    return count
+  }
+
   const handleToggleComp = (key, willEnable) => {
     if (!willEnable) {
+      const marksCount = getStudentMarksCountForComp(key)
+      if (marksCount > 0) {
+        setDisableCompModal({
+          key,
+          meta: COMPONENT_META[key] || { fullLabel: key, label: key },
+          count: marksCount
+        })
+        return
+      }
+
       updateComp(key, 'isEnabled', false)
       clearError()
       return
@@ -512,6 +549,36 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
 
     clearError()
     updateComp(key, 'isEnabled', true)
+  }
+
+  const handleConfirmDisableComp = async () => {
+    if (!disableCompModal) return
+    try {
+      setDeletingCompMarks(true)
+      clearError()
+      const { key, meta } = disableCompModal
+      const res = await apiService.deleteLabComponentMarks(offering._id, key)
+      if (res?.config) {
+        setConfig(res.config)
+      } else {
+        updateComp(key, 'isEnabled', false)
+      }
+
+      setAllLabMarks(prev => prev.map(doc => ({
+        ...doc,
+        componentScores: (doc.componentScores || []).filter(c => c.componentKey !== key)
+      })))
+
+      setSuccess(`"${meta.fullLabel}" disabled and all student marks permanently deleted!`)
+      setTimeout(() => setSuccess(''), 3500)
+      setDisableCompModal(null)
+      if (onConfigSaved) onConfigSaved()
+      await loadAll()
+    } catch (err) {
+      triggerError(err.message || 'Failed to disable component and delete marks', disableCompModal?.key)
+    } finally {
+      setDeletingCompMarks(false)
+    }
   }
 
   const handleResolveMidQuizConflict = (choice) => {
@@ -2007,6 +2074,65 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
             </div>
           )
         })(),
+        document.body
+      )}
+
+      {/* ── Component Disabling with Student Marks Confirmation Dialog ── */}
+      {disableCompModal && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 z-[100000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs animate-fadeIn"
+          onClick={() => !deletingCompMarks && setDisableCompModal(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-md w-full p-6 space-y-4 animate-scaleUp"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                <Trash2 size={24} />
+              </div>
+              <div>
+                <h4 className="text-base font-extrabold text-gray-900">
+                  Disable {disableCompModal.meta.fullLabel}?
+                </h4>
+                <p className="text-xs font-semibold text-red-600 mt-0.5">Warning: Student Marks Found</p>
+              </div>
+            </div>
+
+            <div className="p-4 bg-red-50/80 border border-red-200 rounded-xl space-y-2 text-xs text-red-800 leading-relaxed">
+              <p className="font-bold text-red-900">
+                ⚠️ {disableCompModal.count} student(s) currently have marks entered for {disableCompModal.meta.fullLabel}.
+              </p>
+              <p>
+                If you disable this component, <strong>all student marks for this assessment will be permanently deleted from the database</strong> and this column will be completely removed from the Marksheet and Student Table.
+              </p>
+            </div>
+
+            <p className="text-xs text-gray-500">
+              Are you sure you want to disable this component and erase its marks? This action cannot be undone.
+            </p>
+
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setDisableCompModal(null)}
+                disabled={deletingCompMarks}
+                className="px-4 py-2 border border-gray-300 hover:bg-gray-100 text-gray-700 text-xs font-bold rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDisableComp}
+                disabled={deletingCompMarks}
+                className="flex items-center gap-1.5 px-5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl shadow transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {deletingCompMarks ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                <span>{deletingCompMarks ? 'Deleting Marks...' : 'Yes, Disable & Delete Marks'}</span>
+              </button>
+            </div>
+          </div>
+        </div>,
         document.body
       )}
     </div>

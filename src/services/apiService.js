@@ -1464,6 +1464,14 @@ export const apiService = {
     return handleResponse(res);
   },
 
+  /** Delete all student marks for a lab component and disable it */
+  async deleteLabComponentMarks(offeringId, componentKey) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/component/${componentKey}/marks`, {
+      method: 'DELETE',
+    });
+    return handleResponse(res);
+  },
+
   /** Recalculate scaled scores for all students after config change */
 
   /** Get lab question paper for a component (optionally a specific eval session) */

@@ -399,6 +399,82 @@ router.delete('/lab/:offeringId/session/:componentKey/:evalNum', requireAuth, as
   }
 })
 
+/**
+ * DELETE /api/lab/:offeringId/component/:componentKey/marks
+ * Permanently deletes all student marks and question papers for a component (e.g. assignment),
+ * disables the component in LabAssessmentConfig, recomputes student totals, and recalculates attainments.
+ */
+router.delete('/lab/:offeringId/component/:componentKey/marks', requireAuth, async (req, res) => {
+  try {
+    const { offeringId, componentKey } = req.params
+    await verifyOfferingAccess(offeringId, req.user._id)
+
+    // 1. Update config to disable this component
+    const config = await LabAssessmentConfig.findOne({ courseOffering: offeringId })
+    if (config && config.components) {
+      config.components = config.components.map(c => {
+        if (c.key === componentKey) {
+          return { ...c.toObject(), isEnabled: false }
+        }
+        return c
+      })
+      await config.save()
+    }
+
+    // 2. Permanently remove this component from all students' componentScores
+    await LabStudentMarks.updateMany(
+      { courseOffering: offeringId },
+      {
+        $pull: {
+          componentScores: { componentKey }
+        }
+      }
+    )
+
+    // 3. Delete Question Paper for this component if any
+    await LabQuestionPaper.deleteMany({
+      courseOffering: offeringId,
+      componentKey
+    })
+
+    // 4. If multi-eval (cpe / labReport), clean up LabEvaluationCO
+    if (['cpe', 'labReport'].includes(componentKey)) {
+      await LabEvaluationCO.deleteMany({
+        courseOffering: offeringId,
+        componentKey
+      })
+    }
+
+    // 5. Recompute all students' remaining component scores and totalMark
+    const studentDocs = await LabStudentMarks.find({ courseOffering: offeringId })
+    for (const doc of studentDocs) {
+      const { componentScores, totalMark } = recomputeLabMarks(doc, config)
+      doc.componentScores = componentScores
+      doc.totalMark = totalMark
+      await doc.save()
+    }
+
+    // 6. Recalculate attainments
+    recalculateAttainments(offeringId).catch(err => console.error('[Lab Attainment Recalc Error on Comp Marks Delete]:', err))
+
+    logActivity(
+      offeringId,
+      req.user._id,
+      'Lab Component Disabled & Marks Deleted',
+      `Permanently deleted marks for '${componentKey}' and disabled it`
+    ).catch(() => {})
+
+    res.json({
+      success: true,
+      message: `All marks for '${componentKey}' have been permanently deleted and component disabled.`,
+      config
+    })
+  } catch (err) {
+    console.error('[Delete Lab Component Marks Error]:', err)
+    res.status(err.status || 500).json({ success: false, message: err.message })
+  }
+})
+
 // ════════════════════════════════════════════════════════════════════════════
 // MARKS ROUTES
 // ════════════════════════════════════════════════════════════════════════════
