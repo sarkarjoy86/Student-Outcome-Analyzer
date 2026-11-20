@@ -6,7 +6,7 @@ import {
   Plus, Trash2, ChevronDown, ChevronUp, Calendar,
   FileText, BookOpen, GraduationCap, ClipboardList, Award,
   CheckSquare, Users, Target, X, RotateCcw, Minus,
-  HelpCircle, Presentation, FileSpreadsheet
+  HelpCircle, Presentation, FileSpreadsheet, ArrowRightLeft
 } from 'lucide-react'
 
 const LabQuestionPaperEditor = lazy(() => import('./LabQuestionPaperEditor'))
@@ -28,6 +28,8 @@ const COMPONENT_META = {
   project:       { label: 'Project / Thesis',        fullLabel: 'Project / Thesis',                   multiEval: false, hasQP: true,  icon: Target,          color: 'blue',    desc: 'Mini/major project or thesis work' },
   projectReport: { label: 'Project / Thesis Report', fullLabel: 'Project / Thesis Report',            multiEval: false, hasQP: true,  icon: FileSpreadsheet, color: 'emerald', desc: 'Project or thesis report submission' },
 }
+
+export const TRANSFER_ELIGIBLE_KEYS = ['presentation', 'attendance', 'assignment', 'project', 'projectReport']
 
 const ORDERED_KEYS = ['cpe', 'labReport', 'labFinal', 'midTerm', 'quiz', 'viva', 'presentation', 'attendance', 'assignment', 'project', 'projectReport']
 
@@ -320,6 +322,8 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
   const [allLabMarks, setAllLabMarks]                   = useState([])
   const [disableCompModal, setDisableCompModal]         = useState(null)
   const [deletingCompMarks, setDeletingCompMarks]       = useState(false)
+  const [transferModal, setTransferModal]               = useState(null)
+  const [transferringMarks, setTransferringMarks]       = useState(false)
 
   const clearError = () => {
     if (errorTimeoutRef.current) clearTimeout(errorTimeoutRef.current)
@@ -600,6 +604,52 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
       triggerError(err.message || 'Failed to disable component and delete marks', disableCompModal?.key)
     } finally {
       setDeletingCompMarks(false)
+    }
+  }
+
+  const handleOpenTransferModal = (key) => {
+    const disabledTargets = TRANSFER_ELIGIBLE_KEYS.filter(k => k !== key && !getComp(k)?.isEnabled)
+    const defaultTarget = disabledTargets[0] || ''
+    const sourceComp = getComp(key)
+    setTransferModal({
+      sourceKey: key,
+      targetKey: defaultTarget,
+      targetMaxMarks: sourceComp?.maxMarks || 10,
+      targetCO: defaultTarget === 'attendance' ? '' : (sourceComp?.co || availableCOs[0] || 'CO1'),
+      scalingMode: 'proportional'
+    })
+  }
+
+  const handleConfirmTransferMarks = async () => {
+    if (!transferModal || !transferModal.targetKey) return
+    try {
+      setTransferringMarks(true)
+      clearError()
+      const { sourceKey, targetKey, targetMaxMarks, targetCO, scalingMode } = transferModal
+      const res = await apiService.transferLabComponentMarks(offering._id, {
+        sourceKey,
+        targetKey,
+        targetMaxMarks,
+        targetCO,
+        scalingMode
+      })
+
+      if (res?.config) {
+        setConfig(res.config)
+      }
+
+      const sourceMeta = COMPONENT_META[sourceKey] || { fullLabel: sourceKey }
+      const targetMeta = COMPONENT_META[targetKey] || { fullLabel: targetKey }
+
+      setSuccess(`Successfully transferred marks from "${sourceMeta.fullLabel}" to "${targetMeta.fullLabel}"!`)
+      setTimeout(() => setSuccess(''), 4000)
+      setTransferModal(null)
+      if (onConfigSaved) onConfigSaved()
+      await loadAll()
+    } catch (err) {
+      triggerError(err.message || 'Failed to transfer component marks', transferModal?.sourceKey)
+    } finally {
+      setTransferringMarks(false)
     }
   }
 
@@ -1307,7 +1357,19 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                     <p className="text-[11px] text-gray-500 mt-0.5 truncate">{meta.desc}</p>
                   </div>
                 </div>
-                <Toggle checked={comp.isEnabled} onChange={v => handleToggleComp(key, v)} togBg={cls.togBg} />
+                <div className="flex items-center">
+                  {TRANSFER_ELIGIBLE_KEYS.includes(key) && comp.isEnabled && getStudentMarksCountForComp(key) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenTransferModal(key)}
+                      className="mr-2 sm:mr-3 p-1.5 rounded-lg bg-white/90 hover:bg-white text-gray-500 hover:text-indigo-600 border border-gray-200/80 hover:border-indigo-200 transition-all duration-200 shadow-2xs hover:shadow-xs group cursor-pointer"
+                      title={`Transfer / convert ${meta.fullLabel} marks to another assessment`}
+                    >
+                      <ArrowRightLeft size={15} className="group-hover:rotate-180 transition-transform duration-300" />
+                    </button>
+                  )}
+                  <Toggle checked={comp.isEnabled} onChange={v => handleToggleComp(key, v)} togBg={cls.togBg} />
+                </div>
               </div>
 
               {/* Card Body */}
@@ -2184,6 +2246,243 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
             </div>
           </div>
         </div>,
+        document.body
+      )}
+
+      {/* ── Transfer / Convert Marks Modal ── */}
+      {transferModal && typeof document !== 'undefined' && createPortal(
+        (() => {
+          const sourceKey = transferModal.sourceKey
+          const targetKey = transferModal.targetKey
+          const sourceMeta = COMPONENT_META[sourceKey] || { fullLabel: sourceKey, label: sourceKey, icon: Award }
+          const targetMeta = COMPONENT_META[targetKey] || { fullLabel: targetKey, label: targetKey, icon: CheckSquare }
+          const sourceComp = getComp(sourceKey) || {}
+          const marksCount = getStudentMarksCountForComp(sourceKey)
+          const disabledTargets = TRANSFER_ELIGIBLE_KEYS.filter(k => k !== sourceKey && !getComp(k)?.isEnabled)
+          const SourceIcon = sourceMeta.icon || Award
+          const TargetIcon = targetMeta.icon || CheckSquare
+
+          return (
+            <div
+              className="fixed inset-0 z-[100000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs animate-fadeIn"
+              onClick={() => !transferringMarks && setTransferModal(null)}
+            >
+              <div
+                className="bg-white rounded-3xl shadow-2xl border border-gray-200 max-w-lg w-full p-6 space-y-5 animate-scaleUp overflow-hidden"
+                onClick={e => e.stopPropagation()}
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center shrink-0 shadow-2xs">
+                      <ArrowRightLeft size={20} />
+                    </div>
+                    <div>
+                      <h4 className="text-base font-extrabold text-gray-900 tracking-tight">
+                        Transfer / Convert Assessment Marks
+                      </h4>
+                      <p className="text-xs text-gray-500 font-medium mt-0.5">
+                        Seamlessly migrate marks between continuous assessments
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => !transferringMarks && setTransferModal(null)}
+                    className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-xl transition-colors cursor-pointer"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                {/* Source & Destination Visualizer Card */}
+                <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center relative">
+                    {/* Source Box */}
+                    <div className="bg-white border border-indigo-200 rounded-xl p-3 shadow-2xs space-y-1">
+                      <span className="text-[10px] uppercase font-bold tracking-wider text-indigo-600">Source (Current)</span>
+                      <div className="flex items-center gap-2">
+                        <SourceIcon size={16} className="text-indigo-600 shrink-0" />
+                        <span className="font-extrabold text-xs text-gray-900 truncate">{sourceMeta.fullLabel}</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] text-gray-600 pt-0.5 font-medium">
+                        <span>Max: <strong className="text-gray-900">{sourceComp.maxMarks || 10}</strong></span>
+                        {sourceKey !== 'attendance' && (
+                          <span className="px-1.5 py-0.2 bg-indigo-50 text-indigo-700 rounded font-bold text-[10px]">
+                            {sourceComp.co || 'No CO'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Target Box */}
+                    <div className="bg-white border border-emerald-200 rounded-xl p-3 shadow-2xs space-y-1">
+                      <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-600">Target (New)</span>
+                      <div className="flex items-center gap-2">
+                        <TargetIcon size={16} className="text-emerald-600 shrink-0" />
+                        <span className="font-extrabold text-xs text-gray-900 truncate">
+                          {targetKey ? targetMeta.fullLabel : 'Select Target'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] text-gray-600 pt-0.5 font-medium">
+                        <span>Max: <strong className="text-gray-900">{transferModal.targetMaxMarks || 10}</strong></span>
+                        <span className="px-1.5 py-0.2 bg-emerald-50 text-emerald-700 rounded font-bold text-[10px]">
+                          {targetKey === 'attendance' ? 'No CO' : (transferModal.targetCO || 'CO1')}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Marks info note */}
+                  <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-50 border border-amber-200/80 rounded-xl text-amber-900 text-xs">
+                    <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                    <span><strong>{marksCount} student(s)</strong> have marks that will be automatically transferred.</span>
+                  </div>
+                </div>
+
+                {/* Form Controls */}
+                <div className="space-y-4 text-xs">
+                  {/* Target Component Dropdown */}
+                  <div className="space-y-1.5">
+                    <label className="font-bold text-gray-700">Select Target Assessment Component:</label>
+                    {disabledTargets.length > 0 ? (
+                      <select
+                        value={targetKey}
+                        onChange={e => {
+                          const newTarget = e.target.value
+                          setTransferModal(prev => ({
+                            ...prev,
+                            targetKey: newTarget,
+                            targetCO: newTarget === 'attendance' ? '' : (prev.targetCO || sourceComp.co || availableCOs[0] || 'CO1')
+                          }))
+                        }}
+                        className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs"
+                      >
+                        {disabledTargets.map(k => {
+                          const m = COMPONENT_META[k] || { fullLabel: k }
+                          return (
+                            <option key={k} value={k}>
+                              {m.fullLabel} (Currently Disabled)
+                            </option>
+                          )
+                        })}
+                      </select>
+                    ) : (
+                      <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 font-semibold">
+                        All other eligible components are currently enabled. Please disable an assessment first to transfer marks into it.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* CO Selection & Max Marks */}
+                  {targetKey && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      {/* Target CO */}
+                      <div className="space-y-1.5">
+                        <label className="font-bold text-gray-700">Target Course Outcome (CO):</label>
+                        {targetKey === 'attendance' ? (
+                          <div className="px-3 py-2 bg-gray-100 border border-gray-200 rounded-xl text-gray-500 font-semibold text-xs">
+                            Attendance has no CO
+                          </div>
+                        ) : (
+                          <select
+                            value={transferModal.targetCO || ''}
+                            onChange={e => setTransferModal(prev => ({ ...prev, targetCO: e.target.value }))}
+                            className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs"
+                          >
+                            {availableCOs.map(co => (
+                              <option key={co} value={co}>{co}</option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+
+                      {/* Target Max Marks */}
+                      <div className="space-y-1.5">
+                        <label className="font-bold text-gray-700">Target Max Marks:</label>
+                        <input
+                          type="number"
+                          min="1"
+                          max="100"
+                          value={transferModal.targetMaxMarks ?? 10}
+                          onChange={e => {
+                            const val = e.target.value === '' ? '' : Math.max(1, Number(e.target.value) || 10)
+                            setTransferModal(prev => ({ ...prev, targetMaxMarks: val }))
+                          }}
+                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl font-extrabold text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Scaling Mode if Max Marks differ */}
+                  {targetKey && Number(sourceComp.maxMarks || 10) !== Number(transferModal.targetMaxMarks || 10) && (
+                    <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-2">
+                      <label className="font-bold text-indigo-950 block">Mark Scaling Strategy:</label>
+                      <div className="flex items-center gap-4">
+                        <label className="flex items-center gap-1.5 cursor-pointer font-medium text-indigo-900">
+                          <input
+                            type="radio"
+                            name="scalingMode"
+                            value="proportional"
+                            checked={transferModal.scalingMode === 'proportional'}
+                            onChange={() => setTransferModal(prev => ({ ...prev, scalingMode: 'proportional' }))}
+                          />
+                          <span>Proportional (e.g. 8/{sourceComp.maxMarks || 10} → scaled to {transferModal.targetMaxMarks})</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 cursor-pointer font-medium text-indigo-900">
+                          <input
+                            type="radio"
+                            name="scalingMode"
+                            value="direct"
+                            checked={transferModal.scalingMode === 'direct'}
+                            onChange={() => setTransferModal(prev => ({ ...prev, scalingMode: 'direct' }))}
+                          />
+                          <span>Direct Copy (capped at {transferModal.targetMaxMarks})</span>
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Outcome summary */}
+                  <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 text-[11px] text-gray-600 space-y-1 leading-relaxed">
+                    <p className="font-bold text-gray-800">What happens after confirmation?</p>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      <li><strong>{sourceMeta.fullLabel}</strong> will be disabled (0 Marks).</li>
+                      <li><strong>{targetMeta.fullLabel}</strong> will be activated ({transferModal.targetMaxMarks || 10} Marks).</li>
+                      <li>Student marks are migrated instantly; Marksheet &amp; Attainments update automatically.</li>
+                    </ul>
+                  </div>
+                </div>
+
+                {/* Footer Actions */}
+                <div className="flex items-center justify-end gap-3 pt-2 border-t border-gray-100">
+                  <button
+                    type="button"
+                    onClick={() => setTransferModal(null)}
+                    disabled={transferringMarks}
+                    className="px-4 py-2 border border-gray-300 hover:bg-gray-100 text-gray-700 text-xs font-bold rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmTransferMarks}
+                    disabled={transferringMarks || !targetKey || disabledTargets.length === 0}
+                    className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold rounded-xl shadow-md transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {transferringMarks ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <ArrowRightLeft size={14} />
+                    )}
+                    <span>{transferringMarks ? 'Transferring Marks...' : 'Confirm & Transfer Marks'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )
+        })(),
         document.body
       )}
     </div>

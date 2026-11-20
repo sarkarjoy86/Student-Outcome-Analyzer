@@ -1472,6 +1472,15 @@ export const apiService = {
     return handleResponse(res);
   },
 
+  /** Transfer student marks and migrate from one lab component to another */
+  async transferLabComponentMarks(offeringId, payload) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/component/transfer-marks`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return handleResponse(res);
+  },
+
   /** Recalculate scaled scores for all students after config change */
 
   /** Get lab question paper for a component (optionally a specific eval session) */

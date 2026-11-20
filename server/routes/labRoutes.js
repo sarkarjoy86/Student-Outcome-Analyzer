@@ -475,6 +475,155 @@ router.delete('/lab/:offeringId/component/:componentKey/marks', requireAuth, asy
   }
 })
 
+/**
+ * POST /api/lab/:offeringId/component/transfer-marks
+ * Migrates student marks from one simple component to another, disables source, enables target.
+ * Allowed keys: presentation, attendance, assignment, project, projectReport.
+ */
+router.post('/lab/:offeringId/component/transfer-marks', requireAuth, async (req, res) => {
+  try {
+    const { offeringId } = req.params
+    const { sourceKey, targetKey, targetMaxMarks, targetCO, scalingMode } = req.body
+    await verifyOfferingAccess(offeringId, req.user._id)
+
+    const ALLOWED_KEYS = ['presentation', 'attendance', 'assignment', 'project', 'projectReport']
+    if (!ALLOWED_KEYS.includes(sourceKey) || !ALLOWED_KEYS.includes(targetKey)) {
+      return res.status(400).json({ success: false, message: 'Invalid source or target component for transfer.' })
+    }
+    if (sourceKey === targetKey) {
+      return res.status(400).json({ success: false, message: 'Source and target components cannot be the same.' })
+    }
+
+    const config = await LabAssessmentConfig.findOne({ courseOffering: offeringId })
+    if (!config || !config.components) {
+      return res.status(404).json({ success: false, message: 'Lab assessment configuration not found.' })
+    }
+
+    const sourceComp = config.components.find(c => c.key === sourceKey)
+    const targetComp = config.components.find(c => c.key === targetKey)
+
+    if (!sourceComp) {
+      return res.status(404).json({ success: false, message: `Source component '${sourceKey}' not found in configuration.` })
+    }
+    if (!targetComp) {
+      return res.status(404).json({ success: false, message: `Target component '${targetKey}' not found in configuration.` })
+    }
+
+    const sourceMax = Number(sourceComp.maxMarks) || 10
+    const finalTargetMax = Number(targetMaxMarks) > 0 ? Number(targetMaxMarks) : (Number(targetComp.maxMarks) || sourceMax)
+    const finalTargetCO = targetKey === 'attendance' ? '' : (targetCO || sourceComp.co || '')
+
+    // 1. Update config: disable source, enable target
+    config.components = config.components.map(c => {
+      const obj = c.toObject ? c.toObject() : { ...c }
+      if (obj.key === sourceKey) {
+        return { ...obj, isEnabled: false }
+      }
+      if (obj.key === targetKey) {
+        return {
+          ...obj,
+          isEnabled: true,
+          maxMarks: finalTargetMax,
+          co: finalTargetCO
+        }
+      }
+      return obj
+    })
+    await config.save()
+
+    // 2. Migrate student marks
+    const studentDocs = await LabStudentMarks.find({ courseOffering: offeringId })
+    let transferredCount = 0
+
+    for (const doc of studentDocs) {
+      const existingScores = doc.componentScores || []
+      const sourceScoreObj = existingScores.find(cs => cs.componentKey === sourceKey)
+
+      if (sourceScoreObj) {
+        transferredCount++
+        const rawScore = Number(sourceScoreObj.directScore ?? sourceScoreObj.scaledScore ?? 0)
+        let newScore = rawScore
+
+        if (scalingMode === 'direct' || sourceMax === finalTargetMax) {
+          newScore = Math.min(rawScore, finalTargetMax)
+        } else {
+          // Proportional scaling
+          newScore = sourceMax > 0 ? Math.round(((rawScore / sourceMax) * finalTargetMax) * 10) / 10 : 0
+          newScore = Math.min(newScore, finalTargetMax)
+        }
+
+        const isAbsent = Boolean(sourceScoreObj.isAbsent)
+
+        // Filter out any existing sourceKey or targetKey entry
+        const otherScores = existingScores.filter(cs => cs.componentKey !== sourceKey && cs.componentKey !== targetKey)
+
+        // Add target component score
+        otherScores.push({
+          componentKey: targetKey,
+          directScore: isAbsent ? null : newScore,
+          scaledScore: isAbsent ? 0 : newScore,
+          isAbsent: isAbsent,
+          maxMarks: finalTargetMax,
+          evaluationScores: []
+        })
+
+        doc.componentScores = otherScores
+      }
+
+      const { componentScores, totalMark } = recomputeLabMarks(doc, config)
+      doc.componentScores = componentScores
+      doc.totalMark = totalMark
+      await doc.save()
+    }
+
+    // 3. Question paper migration / cleanup
+    if (sourceKey !== 'attendance') {
+      if (targetKey === 'attendance') {
+        // Attendance doesn't have QP, delete source QP
+        await LabQuestionPaper.deleteMany({
+          courseOffering: offeringId,
+          componentKey: sourceKey
+        })
+      } else {
+        // Move QP from sourceKey to targetKey if target didn't have one
+        const existingTargetQP = await LabQuestionPaper.findOne({ courseOffering: offeringId, componentKey: targetKey })
+        if (!existingTargetQP) {
+          await LabQuestionPaper.updateMany(
+            { courseOffering: offeringId, componentKey: sourceKey },
+            { $set: { componentKey: targetKey, 'meta.co': finalTargetCO } }
+          )
+        } else {
+          // Target already has QP, delete old source QP
+          await LabQuestionPaper.deleteMany({
+            courseOffering: offeringId,
+            componentKey: sourceKey
+          })
+        }
+      }
+    }
+
+    // 4. Recalculate attainments
+    recalculateAttainments(offeringId).catch(err => console.error('[Lab Attainment Recalc Error on Comp Marks Transfer]:', err))
+
+    logActivity(
+      offeringId,
+      req.user._id,
+      'Lab Component Marks Transferred',
+      `Transferred marks from '${sourceKey}' to '${targetKey}' for ${transferredCount} student(s)`
+    ).catch(() => {})
+
+    res.json({
+      success: true,
+      message: `Successfully transferred marks from ${sourceComp.name || sourceKey} to ${targetComp.name || targetKey} for ${transferredCount} student(s).`,
+      config,
+      transferredCount
+    })
+  } catch (err) {
+    console.error('[Transfer Lab Component Marks Error]:', err)
+    res.status(err.status || 500).json({ success: false, message: err.message })
+  }
+})
+
 // ════════════════════════════════════════════════════════════════════════════
 // MARKS ROUTES
 // ════════════════════════════════════════════════════════════════════════════
