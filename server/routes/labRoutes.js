@@ -544,13 +544,11 @@ router.post('/lab/:offeringId/component/transfer-marks', requireAuth, async (req
         const rawScore = Number(sourceScoreObj.directScore ?? sourceScoreObj.scaledScore ?? 0)
         let newScore = rawScore
 
-        if (scalingMode === 'direct' || sourceMax === finalTargetMax) {
-          newScore = Math.min(rawScore, finalTargetMax)
-        } else {
-          // Proportional scaling
-          newScore = sourceMax > 0 ? Math.round(((rawScore / sourceMax) * finalTargetMax) * 10) / 10 : 0
-          newScore = Math.min(newScore, finalTargetMax)
+        // Proportional percentage scaling (e.g. 8/10 = 80% -> in 20 it becomes 16)
+        if (sourceMax > 0) {
+          newScore = Math.round(((rawScore / sourceMax) * finalTargetMax) * 10) / 10
         }
+        newScore = Math.min(newScore, finalTargetMax)
 
         const isAbsent = Boolean(sourceScoreObj.isAbsent)
 
@@ -568,6 +566,9 @@ router.post('/lab/:offeringId/component/transfer-marks', requireAuth, async (req
         })
 
         doc.componentScores = otherScores
+      } else {
+        // Ensure neither sourceKey nor duplicate targetKey exists
+        doc.componentScores = existingScores.filter(cs => cs.componentKey !== sourceKey && cs.componentKey !== targetKey)
       }
 
       const { componentScores, totalMark } = recomputeLabMarks(doc, config)
@@ -602,8 +603,12 @@ router.post('/lab/:offeringId/component/transfer-marks', requireAuth, async (req
       }
     }
 
-    // 4. Recalculate attainments
-    recalculateAttainments(offeringId).catch(err => console.error('[Lab Attainment Recalc Error on Comp Marks Transfer]:', err))
+    // 4. Recalculate attainments (await so database is fully synchronized)
+    try {
+      await recalculateAttainments(offeringId)
+    } catch (attErr) {
+      console.error('[Lab Attainment Recalc Error on Comp Marks Transfer]:', attErr)
+    }
 
     logActivity(
       offeringId,

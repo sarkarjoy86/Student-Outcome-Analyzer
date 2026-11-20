@@ -2415,34 +2415,50 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                     </div>
                   )}
 
-                  {/* Scaling Mode if Max Marks differ */}
-                  {targetKey && Number(sourceComp.maxMarks || 10) !== Number(transferModal.targetMaxMarks || 10) && (
-                    <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-2">
-                      <label className="font-bold text-indigo-950 block">Mark Scaling Strategy:</label>
-                      <div className="flex items-center gap-4">
-                        <label className="flex items-center gap-1.5 cursor-pointer font-medium text-indigo-900">
-                          <input
-                            type="radio"
-                            name="scalingMode"
-                            value="proportional"
-                            checked={transferModal.scalingMode === 'proportional'}
-                            onChange={() => setTransferModal(prev => ({ ...prev, scalingMode: 'proportional' }))}
-                          />
-                          <span>Proportional (e.g. 8/{sourceComp.maxMarks || 10} → scaled to {transferModal.targetMaxMarks})</span>
-                        </label>
-                        <label className="flex items-center gap-1.5 cursor-pointer font-medium text-indigo-900">
-                          <input
-                            type="radio"
-                            name="scalingMode"
-                            value="direct"
-                            checked={transferModal.scalingMode === 'direct'}
-                            onChange={() => setTransferModal(prev => ({ ...prev, scalingMode: 'direct' }))}
-                          />
-                          <span>Direct Copy (capped at {transferModal.targetMaxMarks})</span>
-                        </label>
+                  {/* Scaling Mode / Percentage scaling note */}
+                  {targetKey && (() => {
+                    const sMax = Number(sourceComp.maxMarks) || 10
+                    const tMax = Number(transferModal.targetMaxMarks) || sMax
+                    const sampleScore = Math.min(8, sMax)
+                    const samplePct = sMax > 0 ? Math.round((sampleScore / sMax) * 100) : 0
+                    const scaledSample = sMax > 0 ? Math.round(((sampleScore / sMax) * tMax) * 10) / 10 : 0
+                    const currentEnabledSum = (config?.components || []).filter(c => c.isEnabled).reduce((s, c) => s + (Number(c.maxMarks) || 0), 0)
+                    const newTotalAllocation = currentEnabledSum - sMax + tMax
+
+                    return (
+                      <div className="space-y-2">
+                        {tMax === sMax ? (
+                          <div className="flex items-center gap-2 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-xs">
+                            <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+                            <span><strong>Direct 1:1 Transfer:</strong> Both components are {tMax} Marks. Student marks will transfer directly without scaling.</span>
+                          </div>
+                        ) : (
+                          <div className="p-3 bg-indigo-50/80 border border-indigo-200 rounded-xl space-y-1.5 text-xs text-indigo-950">
+                            <div className="flex items-center gap-2 font-bold text-indigo-900">
+                              <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />
+                              <span>Automatic Proportional Percentage Scaling</span>
+                            </div>
+                            <p className="text-[11px] text-indigo-800 leading-relaxed">
+                              Student marks are automatically scaled to strictly preserve their original percentage.
+                              <br />
+                              <span className="inline-block mt-1 font-semibold text-indigo-900 bg-white/90 px-2 py-0.5 rounded border border-indigo-200 shadow-2xs">
+                                Example: A student with {sampleScore}/{sMax} ({samplePct}%) will automatically receive <strong>{scaledSample}/{tMax}</strong> ({samplePct}%).
+                              </span>
+                            </p>
+                          </div>
+                        )}
+
+                        {newTotalAllocation !== 100 && (
+                          <div className="flex items-center gap-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs">
+                            <AlertCircle size={15} className="text-amber-600 shrink-0" />
+                            <span>
+                              <strong>Total Course Allocation:</strong> Will become <strong>{newTotalAllocation}/100</strong>. (Standard course total is 100 Marks. You can adjust other component marks afterwards if needed).
+                            </span>
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  )}
+                    )
+                  })()}
 
                   {/* Outcome summary */}
                   <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 text-[11px] text-gray-600 space-y-1 leading-relaxed">
