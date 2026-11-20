@@ -541,6 +541,20 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
     try {
       setSaving(true)
       setError('')
+
+      // Protection: Verify active sessions do not exceed total sessions
+      if (modalEvalKey) {
+        const activeCount = evalCOs.filter(e => e.componentKey === modalEvalKey && e.isActive === true).length
+        const currentComp = getComp(modalEvalKey)
+        const numEvals = Number(currentComp?.numEvaluations) || 0
+        if (numEvals < activeCount) {
+          const compTitle = modalEvalKey === 'labReport' ? 'Lab Report' : 'Continuous Performance Evaluation (CPE)'
+          setError(`Cannot save: ${compTitle} has ${activeCount} active session(s), which exceeds total sessions (${numEvals}). Please deactivate or delete sessions from the list first.`)
+          setSaving(false)
+          return
+        }
+      }
+
       // 1. Save full lab configuration (including updated numEvaluations from Add/Remove Session)
       if (config?.components) {
         const cfgRes = await apiService.saveLabConfig(offering._id, { components: config.components, totalMarks: 100 })
@@ -684,6 +698,21 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
     const comp = getComp(compKey)
     if (!comp || comp.numEvaluations <= 1) return
     const removing = comp.numEvaluations
+    const activeCount = Array.from({ length: removing }, (_, i) => i + 1)
+      .filter(n => getEvalCO(compKey, n).isActive === true).length
+
+    const ec = getEvalCO(compKey, removing)
+    const isRemovingActive = ec?.isActive === true
+
+    if (isRemovingActive || removing <= activeCount) {
+      const compTitle = compKey === 'labReport' ? 'Lab Report' : 'Continuous Performance Evaluation (CPE)'
+      const detailsBtn = compKey === 'labReport' ? 'Report Details' : 'Evaluation Details'
+      const sessLabel = getSessionLabel(compKey, removing, true)
+      setError(`Cannot reduce sessions: ${sessLabel} is currently active in ${compTitle}. You already have ${activeCount} active session(s). To reduce below this, please open "${detailsBtn}" and delete or deactivate sessions first.`)
+      setTimeout(() => setError(''), 7000)
+      return
+    }
+
     updateComp(compKey, 'numEvaluations', removing - 1)
     setEvalCOs(prev => prev.filter(e => !(e.componentKey === compKey && e.evaluationNumber === removing)))
   }
@@ -765,6 +794,22 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
         setError('Enabled components must sum to 100. Current: ' + enabledSum)
         setSaving(false); return
       }
+
+      // Protection: Verify that no multi-eval component's numEvaluations is less than its active sessions
+      for (const comp of (config.components || [])) {
+        if (comp.isEnabled && ['cpe', 'labReport'].includes(comp.key)) {
+          const activeCount = evalCOs.filter(e => e.componentKey === comp.key && e.isActive === true).length
+          const numEvals = Number(comp.numEvaluations) || 0
+          if (numEvals < activeCount) {
+            const compTitle = comp.key === 'labReport' ? 'Lab Report' : 'Continuous Performance Evaluation (CPE)'
+            const detailsBtn = comp.key === 'labReport' ? 'Report Details' : 'Evaluation Details'
+            setError(`Cannot save configuration: ${compTitle} has ${activeCount} active session(s), but probable sessions is set to ${numEvals}. You cannot decrease below active sessions. Please delete or deactivate sessions from "${detailsBtn}" first.`)
+            setSaving(false)
+            return
+          }
+        }
+      }
+
       await apiService.saveLabConfig(offering._id, { components: config.components, totalMarks: 100 })
       await apiService.saveLabEvaluationCO(offering._id, evalCOs)
       setSuccess('Lab assessment config saved!'); setTimeout(() => setSuccess(''), 3000)
@@ -861,6 +906,24 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
         </div>
       </div>
 
+      {/* Prominent Alert Banner if Error exists */}
+      {error && (
+        <div className="bg-red-50 border-2 border-red-200 text-red-800 p-4 rounded-2xl flex items-center justify-between gap-3 shadow-xs animate-shake">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertCircle size={18} className="text-red-600 shrink-0" />
+            <span className="text-xs font-bold leading-relaxed">{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setError('')}
+            className="text-red-500 hover:text-red-800 p-1 rounded-lg hover:bg-red-100 transition-colors cursor-pointer shrink-0"
+            title="Dismiss"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
       {/* ── Assessment Cards Grid ── */}
       {(() => {
         const renderCard = (key) => {
@@ -908,29 +971,45 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                     </div>
 
                     {meta.multiEval && (
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <label className="text-xs text-gray-500 font-semibold whitespace-nowrap" title="Estimated number of lab sessions">Probable Sessions</label>
-                        <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden bg-white shadow-2xs">
-                          <button
-                            type="button"
-                            onClick={() => removeProbableSession(key)}
-                            disabled={numEvals <= 1}
-                            className="px-1.5 py-1 hover:bg-gray-100 disabled:opacity-30 text-gray-500 transition-colors cursor-pointer"
-                            title="Decrease probable sessions"
-                          >
-                            <Minus size={11}/>
-                          </button>
-                          <span className="px-2 py-1 text-xs font-extrabold text-gray-800 border-x border-gray-200 min-w-[24px] text-center">{numEvals}</span>
-                          <button
-                            type="button"
-                            onClick={() => addProbableSession(key)}
-                            className={'px-1.5 py-1 hover:bg-gray-100 transition-colors cursor-pointer ' + cls.text}
-                            title="Increase probable sessions (staged as inactive)"
-                          >
-                            <Plus size={11}/>
-                          </button>
-                        </div>
-                      </div>
+                      (() => {
+                        const activeCount = Array.from({ length: numEvals }, (_, i) => i + 1)
+                          .filter(n => getEvalCO(key, n).isActive === true).length
+                        const isAtOrBelowActive = numEvals <= activeCount
+
+                        return (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <label className="text-xs text-gray-500 font-semibold whitespace-nowrap" title="Estimated number of lab sessions">Probable Sessions</label>
+                            <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden bg-white shadow-2xs">
+                              <button
+                                type="button"
+                                onClick={() => removeProbableSession(key)}
+                                disabled={numEvals <= 1}
+                                className={`px-1.5 py-1 transition-colors ${
+                                  isAtOrBelowActive || numEvals <= 1
+                                    ? 'text-gray-300 hover:text-amber-600 hover:bg-amber-50 cursor-pointer'
+                                    : 'hover:bg-gray-100 text-gray-500 cursor-pointer'
+                                }`}
+                                title={
+                                  isAtOrBelowActive
+                                    ? `Cannot decrease below active sessions (${activeCount} active). Open ${key === 'labReport' ? 'Report' : 'Evaluation'} Details to deactivate or delete.`
+                                    : 'Decrease probable sessions'
+                                }
+                              >
+                                <Minus size={11}/>
+                              </button>
+                              <span className="px-2 py-1 text-xs font-extrabold text-gray-800 border-x border-gray-200 min-w-[24px] text-center">{numEvals}</span>
+                              <button
+                                type="button"
+                                onClick={() => addProbableSession(key)}
+                                className={'px-1.5 py-1 hover:bg-gray-100 transition-colors cursor-pointer ' + cls.text}
+                                title="Increase probable sessions (staged as inactive)"
+                              >
+                                <Plus size={11}/>
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      })()
                     )}
 
                     {meta.multiEval && (
@@ -1454,6 +1533,12 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                     </label>
                   </div>
                   <div className="flex items-center gap-3">
+                    {error && (
+                      <span className="text-xs text-red-600 font-bold flex items-center gap-1 max-w-md">
+                        <AlertCircle size={14} className="shrink-0" />
+                        {error}
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={handleSaveAndCloseModal}

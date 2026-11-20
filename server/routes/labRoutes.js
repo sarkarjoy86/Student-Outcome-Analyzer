@@ -94,6 +94,30 @@ router.post('/lab/:offeringId/config', requireAuth, async (req, res) => {
       })
     }
 
+    // Protection: Verify that no multi-eval component's numEvaluations is less than its active sessions
+    for (const comp of components) {
+      if (['cpe', 'labReport'].includes(comp.key) && comp.numEvaluations > 0) {
+        const activeBeyondCount = await LabEvaluationCO.countDocuments({
+          courseOffering: offeringId,
+          componentKey: comp.key,
+          isActive: true,
+          evaluationNumber: { $gt: comp.numEvaluations }
+        })
+        if (activeBeyondCount > 0) {
+          const totalActive = await LabEvaluationCO.countDocuments({
+            courseOffering: offeringId,
+            componentKey: comp.key,
+            isActive: true
+          })
+          const compName = comp.name || (comp.key === 'labReport' ? 'Lab Report' : 'CPE')
+          return res.status(400).json({
+            success: false,
+            message: `Cannot decrease ${compName}: It currently has ${totalActive} active session(s). Please delete or deactivate sessions from details first.`
+          })
+        }
+      }
+    }
+
     const config = await LabAssessmentConfig.findOneAndUpdate(
       { courseOffering: offeringId },
       { courseOffering: offeringId, components, totalMarks: totalMarks || 100 },
