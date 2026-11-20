@@ -852,6 +852,205 @@ router.delete('/teacher/assessments/:id', requireAuth, async (req, res) => {
   }
 })
 
+/**
+ * POST /api/teacher/assessments/transfer-marks
+ * Migrates student marks from one theory assessment to another (or converts to a new assessment type),
+ * deletes the old assessment and associated metadata/question papers, and updates attainment calculations.
+ */
+router.post('/teacher/assessments/transfer-marks', requireAuth, async (req, res) => {
+  try {
+    const {
+      offeringId,
+      sourceAssessmentId,
+      targetMode, // 'new' | 'existing'
+      targetType, // e.g. 'presentation', 'attendance', 'assignments', 'performance', 'participation', 'projectReport', 'cts'
+      targetName, // e.g. 'Presentation'
+      targetAssessmentId, // for existing target
+      targetMaxMarks,
+      targetCO
+    } = req.body
+
+    const offering = await CourseOffering.findById(offeringId)
+    if (!offering) {
+      return res.status(404).json({ message: 'Course offering not found.' })
+    }
+    if (offering.teacher?.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Access denied: not your offering.' })
+    }
+
+    const sourceAssessment = await Assessment.findById(sourceAssessmentId)
+    if (!sourceAssessment || sourceAssessment.courseOffering.toString() !== offeringId.toString()) {
+      return res.status(404).json({ message: 'Source assessment not found in this offering.' })
+    }
+
+    if (['midTerm', 'final'].includes(sourceAssessment.type)) {
+      return res.status(400).json({ message: 'Mid Term and Final examinations cannot be transferred or converted.' })
+    }
+
+    const sourceMax = Number(sourceAssessment.maxMarks) || 10
+    const finalTargetMax = Number(targetMaxMarks) > 0 ? Number(targetMaxMarks) : sourceMax
+
+    let targetAssessment = null
+
+    if (targetMode === 'existing') {
+      targetAssessment = await Assessment.findById(targetAssessmentId)
+      if (!targetAssessment || targetAssessment.courseOffering.toString() !== offeringId.toString()) {
+        return res.status(404).json({ message: 'Target assessment not found in this offering.' })
+      }
+      if (['midTerm', 'final'].includes(targetAssessment.type)) {
+        return res.status(400).json({ message: 'Cannot transfer marks into Mid Term or Final examinations.' })
+      }
+      if (targetAssessment._id.toString() === sourceAssessment._id.toString()) {
+        return res.status(400).json({ message: 'Source and target assessment cannot be the same.' })
+      }
+    } else {
+      // targetMode === 'new'
+      if (!targetType) {
+        return res.status(400).json({ message: 'Target assessment type is required.' })
+      }
+      if (['midTerm', 'final'].includes(targetType)) {
+        return res.status(400).json({ message: 'Cannot convert into Mid Term or Final examinations.' })
+      }
+
+      const singleTypes = ['attendance', 'performance', 'participation', 'presentation', 'projectReport']
+      if (singleTypes.includes(targetType)) {
+        const existingSingle = await Assessment.findOne({ courseOffering: offeringId, type: targetType })
+        if (existingSingle && existingSingle._id.toString() !== sourceAssessment._id.toString()) {
+          return res.status(400).json({ message: `An assessment of type "${targetType}" already exists in this course offering.` })
+        }
+      }
+
+      const isDirectMarks = ['attendance', 'performance', 'participation'].includes(targetType)
+      const finalTargetCO = targetType === 'attendance' ? 'NONE' : (targetCO || sourceAssessment.co || 'NONE')
+
+      const typeDisplayNames = {
+        assignments: 'Assignment',
+        cts: 'Class Test',
+        presentation: 'Presentation',
+        attendance: 'Attendance',
+        performance: 'Class Performance',
+        participation: 'Class Participation',
+        projectReport: 'Project Report'
+      }
+
+      let generatedName = targetName?.trim()
+      if (!generatedName) {
+        if (targetType === 'assignments') {
+          const count = await Assessment.countDocuments({ courseOffering: offeringId, type: 'assignments' })
+          generatedName = `Assignment-${count + 1}`
+        } else if (targetType === 'cts') {
+          const count = await Assessment.countDocuments({ courseOffering: offeringId, type: 'cts' })
+          generatedName = `CT-${count + 1}`
+        } else {
+          generatedName = typeDisplayNames[targetType] || targetType
+        }
+      }
+
+      targetAssessment = await Assessment.create({
+        courseOffering: offeringId,
+        type: targetType,
+        name: generatedName,
+        maxMarks: finalTargetMax,
+        numQuestions: isDirectMarks ? 0 : 1,
+        examDuration: isDirectMarks ? '' : (sourceAssessment.examDuration || '30'),
+        deadline: ['assignments', 'presentation', 'projectReport'].includes(targetType) ? sourceAssessment.deadline : null,
+        co: finalTargetCO,
+        status: sourceAssessment.status || 'Evaluated',
+        level: sourceAssessment.level || '',
+        term: sourceAssessment.term || ''
+      })
+
+      // If not direct marks, create QuestionMetadata
+      if (!isDirectMarks) {
+        await QuestionMetadata.create({
+          assessment: targetAssessment._id,
+          courseOffering: offeringId,
+          questions: [{
+            questionNumber: 'Q1',
+            maxMarks: finalTargetMax,
+            co: finalTargetCO || 'NONE'
+          }]
+        })
+
+        // Copy source QuestionPaper content if existed
+        const oldQP = await QuestionPaper.findOne({ assessment: sourceAssessment._id })
+        if (oldQP) {
+          await QuestionPaper.create({
+            assessment: targetAssessment._id,
+            courseOffering: offeringId,
+            content: oldQP.content || '',
+            createdBy: req.user._id
+          })
+        }
+      }
+    }
+
+    // Now migrate StudentMarks from sourceAssessment to targetAssessment
+    const oldMarks = await StudentMarks.find({ assessment: sourceAssessment._id })
+    const isTargetDirectMarks = isDirectMarksAssessment(targetAssessment)
+    let migratedCount = 0
+
+    for (const om of oldMarks) {
+      migratedCount++
+      const rawScore = Number(om.totalMark || 0)
+      let newScore = rawScore
+
+      // Proportional percentage scaling: (rawScore / sourceMax) * targetAssessment.maxMarks
+      if (sourceMax > 0) {
+        newScore = Math.round(((rawScore / sourceMax) * targetAssessment.maxMarks) * 10) / 10
+      }
+      newScore = Math.min(newScore, targetAssessment.maxMarks)
+
+      const isAbsent = Boolean(om.isAbsent)
+      const qMarksArray = isTargetDirectMarks ? [] : [{
+        questionNumber: 'Q1',
+        mark: isAbsent ? 0 : newScore,
+        isAbsent
+      }]
+
+      await StudentMarks.findOneAndUpdate(
+        { student: om.student, assessment: targetAssessment._id, courseOffering: offeringId },
+        {
+          questionMarks: qMarksArray,
+          totalMark: isAbsent ? 0 : newScore,
+          isAbsent
+        },
+        { upsert: true, returnDocument: 'after' }
+      )
+    }
+
+    // Completely delete the old source assessment and its remnants from database
+    await StudentMarks.deleteMany({ assessment: sourceAssessment._id })
+    await QuestionPaper.deleteMany({ assessment: sourceAssessment._id })
+    await QuestionMetadata.deleteMany({ assessment: sourceAssessment._id })
+    await Assessment.findByIdAndDelete(sourceAssessment._id)
+
+    // Synchronously recalculate attainments across the course
+    try {
+      await recalculateAttainments(offeringId)
+    } catch (attErr) {
+      console.error('[Theory Attainment Recalc Error on Marks Transfer]:', attErr)
+    }
+
+    await logActivity(
+      offeringId,
+      req.user._id,
+      'Assessment Marks Transferred',
+      `Transferred marks from "${sourceAssessment.name}" to "${targetAssessment.name}" for ${migratedCount} student(s)`
+    )
+
+    res.status(200).json({
+      success: true,
+      message: `Successfully transferred marks from "${sourceAssessment.name}" to "${targetAssessment.name}" for ${migratedCount} student(s).`,
+      targetAssessment,
+      migratedCount
+    })
+  } catch (error) {
+    console.error('[Theory Transfer Marks Error]:', error)
+    res.status(500).json({ message: 'Error transferring assessment marks', error: error.message })
+  }
+})
+
 // Helper to detect direct marks entry assessments (no question papers)
 const isDirectMarksAssessment = (a) => {
   if (!a) return false

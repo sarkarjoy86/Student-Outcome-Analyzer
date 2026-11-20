@@ -896,6 +896,14 @@ export const apiService = {
     return handleResponse(res);
   },
 
+  async transferTheoryAssessmentMarks(payload) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/teacher/assessments/transfer-marks`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    return handleResponse(res);
+  },
+
   async getQuestionPaper(assessmentId) {
     const res = await fetchWithDefaults(`${API_BASE}/api/teacher/assessments/${assessmentId}/question-paper`);
     return handleResponse(res);

@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react'
+import { createPortal } from 'react-dom'
 import { apiService } from '../../services/apiService'
 import { useAuth } from '../../context/AuthContext'
 import {
@@ -46,7 +47,8 @@ import {
   FileText,
   ClipboardCheck,
   PenLine,
-  LayoutList
+  LayoutList,
+  ArrowRightLeft
 } from 'lucide-react'
 import ErrorBoundary from '../ErrorBoundary'
 export const preloadQuestionPaperEditor = () => {
@@ -935,6 +937,19 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
   const [showPreviewPaper, setShowPreviewPaper] = useState(null) // holds paper doc
   const [isTableFullscreen, setIsTableFullscreen] = useState(false)
   const [marksEntryMode, setMarksEntryMode] = useState('total') // 'total' or 'perQuestion'
+  const [theoryTransferModal, setTheoryTransferModal] = useState(null)
+  const [transferringTheoryMarks, setTransferringTheoryMarks] = useState(false)
+
+  // Background Scroll Lock when Create Assessment Modal or Theory Transfer Modal is open
+  useEffect(() => {
+    if (showCreateDialog || theoryTransferModal) {
+      const prevOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+      return () => {
+        document.body.style.overflow = prevOverflow
+      }
+    }
+  }, [showCreateDialog, theoryTransferModal])
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -2542,6 +2557,81 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
       loadAllData()
     } catch (err) {
       alert('Failed to delete assessment: ' + err.message)
+    }
+  }
+
+  // Count students with marks entered for an assessment in theory
+  const getStudentMarksCountForAssessment = (assessmentId) => {
+    if (!marksSpreadsheetData?.marks) return 0
+    let count = 0
+    Object.values(marksSpreadsheetData.marks).forEach(sMarks => {
+      const aMark = sMarks?.[assessmentId]
+      if (aMark && (aMark.isAbsent || (aMark.totalMark !== undefined && aMark.totalMark !== null && aMark.totalMark !== '') || (aMark.questionMarks && aMark.questionMarks.some(q => q.mark > 0 || q.isAbsent)))) {
+        count++
+      }
+    })
+    return count
+  }
+
+  // Open Theory Transfer Modal
+  const handleOpenTheoryTransferModal = (assessment) => {
+    if (!assessment) return
+
+    const singleTypes = ['attendance', 'performance', 'participation', 'presentation', 'projectReport']
+    const existingTypes = {}
+    assessments.forEach(a => { existingTypes[a.type] = true })
+
+    const convertTypes = [
+      { type: 'presentation', label: 'Presentation' },
+      { type: 'attendance', label: 'Attendance' },
+      { type: 'assignments', label: 'Assignment' },
+      { type: 'performance', label: 'Class Performance' },
+      { type: 'participation', label: 'Class Participation' },
+      { type: 'projectReport', label: 'Project Report' },
+      { type: 'cts', label: 'Class Test (CT)' }
+    ].filter(t => (!singleTypes.includes(t.type) || !existingTypes[t.type]) && t.type !== assessment.type)
+
+    const existingTargets = assessments.filter(a => a._id !== assessment._id && !['midTerm', 'final'].includes(a.type))
+
+    const defaultTargetType = convertTypes[0]?.type || ''
+    const defaultCO = defaultTargetType === 'attendance' ? 'NONE' : (assessment.co && assessment.co !== 'NONE' ? assessment.co : (availableCourseCOs[0] || 'CO1'))
+
+    setTheoryTransferModal({
+      source: assessment,
+      targetMode: defaultTargetType ? 'new' : (existingTargets[0] ? 'existing' : 'new'),
+      targetType: defaultTargetType,
+      targetName: '',
+      targetAssessmentId: existingTargets[0]?._id || '',
+      targetMaxMarks: assessment.maxMarks || 10,
+      targetCO: defaultCO,
+      availableNewTypes: convertTypes,
+      existingTargets
+    })
+  }
+
+  // Confirm Theory Transfer Marks
+  const handleConfirmTheoryTransferMarks = async () => {
+    if (!theoryTransferModal) return
+    try {
+      setTransferringTheoryMarks(true)
+      const { source, targetMode, targetType, targetName, targetAssessmentId, targetMaxMarks, targetCO } = theoryTransferModal
+      await apiService.transferTheoryAssessmentMarks({
+        offeringId: offering._id,
+        sourceAssessmentId: source._id,
+        targetMode,
+        targetType,
+        targetName,
+        targetAssessmentId,
+        targetMaxMarks,
+        targetCO
+      })
+
+      setTheoryTransferModal(null)
+      await loadAllData()
+    } catch (err) {
+      alert('Failed to transfer assessment marks: ' + (err.message || 'Unknown error'))
+    } finally {
+      setTransferringTheoryMarks(false)
     }
   }
 
@@ -4173,6 +4263,16 @@ function EditorLoadingFallback() {
                             <span className="text-xs text-gray-400 italic">Marks entry only</span>
                           )}
                           <div className="flex items-center gap-1.5">
+                            {!['midTerm', 'final'].includes(a.type) && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenTheoryTransferModal(a)}
+                                className="p-1.5 hover:bg-indigo-50 text-indigo-600 rounded-lg border border-transparent hover:border-indigo-200 transition-all cursor-pointer group shadow-2xs"
+                                title={`Transfer / convert ${a.name} marks to another assessment`}
+                              >
+                                <ArrowRightLeft size={16} className="group-hover:rotate-180 transition-transform duration-300" />
+                              </button>
+                            )}
                             <button
                               onClick={() => handleDeleteAssessment(a._id)}
                               className="p-1.5 hover:bg-red-50 text-red-600 rounded-lg border border-transparent hover:border-red-200 transition-all"
@@ -4189,7 +4289,8 @@ function EditorLoadingFallback() {
               )}
 
               {/* Create Assessment Dialog Modal */}
-              {showCreateDialog && (() => {
+              {showCreateDialog && typeof document !== 'undefined' && createPortal(
+                (() => {
                 const isExam = ['cts', 'midTerm', 'final'].includes(newAssessment.type)
                 const isSubmission = ['assignments', 'presentation', 'projectReport'].includes(newAssessment.type)
                 const isDirectMarks = ['attendance', 'performance', 'participation'].includes(newAssessment.type)
@@ -4204,8 +4305,8 @@ function EditorLoadingFallback() {
                 const isTypeDisabled = singleTypes.includes(newAssessment.type) && existingTypes[newAssessment.type]
 
                 return (
-                  <div className="fixed inset-0 bg-black/55 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl shadow-2xl border max-w-md w-full p-6 space-y-6">
+                  <div className="fixed inset-0 bg-black/60 backdrop-blur-2xs z-[100000] flex items-center justify-center p-4 animate-fadeIn">
+                    <div className="bg-white rounded-2xl shadow-2xl border max-w-md w-full p-6 space-y-6 animate-scaleUp">
                       <h3 className="text-xl font-bold text-gray-800 border-b pb-3">Create New Assessment</h3>
                       <form onSubmit={handleCreateAssessment} className="space-y-4 text-sm">
                         {/* Assessment Type */}
@@ -4505,7 +4606,275 @@ function EditorLoadingFallback() {
                     </div>
                   </div>
                 )
-              })()}
+              })(),
+              document.body
+            )}
+
+            {/* Theory Assessment Transfer / Convert Marks Modal */}
+            {theoryTransferModal && typeof document !== 'undefined' && createPortal(
+              (() => {
+                const source = theoryTransferModal.source
+                const targetMode = theoryTransferModal.targetMode
+                const targetType = theoryTransferModal.targetType
+                const targetAssessmentId = theoryTransferModal.targetAssessmentId
+                const availableNewTypes = theoryTransferModal.availableNewTypes || []
+                const existingTargets = theoryTransferModal.existingTargets || []
+                const marksCount = getStudentMarksCountForAssessment(source._id)
+                const sMax = Number(source.maxMarks) || 10
+                const tMax = Number(theoryTransferModal.targetMaxMarks) || sMax
+                const sampleScore = Math.min(8, sMax)
+                const samplePct = sMax > 0 ? Math.round((sampleScore / sMax) * 100) : 0
+                const scaledSample = sMax > 0 ? Math.round(((sampleScore / sMax) * tMax) * 10) / 10 : 0
+
+                const isTargetAttendance = targetMode === 'new' && targetType === 'attendance'
+
+                const selectedExisting = existingTargets.find(a => a._id === targetAssessmentId)
+                const displayTargetName = targetMode === 'existing'
+                  ? (selectedExisting?.name || 'Existing Assessment')
+                  : (theoryTransferModal.targetName?.trim() || availableNewTypes.find(t => t.type === targetType)?.label || 'New Assessment')
+
+                return (
+                  <div
+                    className="fixed inset-0 z-[100000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs animate-fadeIn"
+                    onClick={() => !transferringTheoryMarks && setTheoryTransferModal(null)}
+                  >
+                    <div
+                      className="bg-white rounded-3xl shadow-2xl border border-gray-200 max-w-lg w-full p-6 space-y-5 animate-scaleUp overflow-hidden"
+                      onClick={e => e.stopPropagation()}
+                    >
+                      {/* Header */}
+                      <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+                        <div className="flex items-center gap-3">
+                          <div className="w-11 h-11 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center shrink-0 shadow-2xs">
+                            <ArrowRightLeft size={20} />
+                          </div>
+                          <div>
+                            <h4 className="text-base font-extrabold text-gray-900 tracking-tight">
+                              Transfer / Convert Assessment Marks
+                            </h4>
+                            <p className="text-xs text-gray-500 font-medium mt-0.5">
+                              Convert theory assessment marks without losing student data
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => !transferringTheoryMarks && setTheoryTransferModal(null)}
+                          className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-xl transition-colors cursor-pointer"
+                        >
+                          <X size={18} />
+                        </button>
+                      </div>
+
+                      {/* Visualizer Card */}
+                      <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                          {/* Source */}
+                          <div className="bg-white border border-indigo-200 rounded-xl p-3 shadow-2xs space-y-1">
+                            <span className="text-[10px] uppercase font-bold tracking-wider text-indigo-600">Source (Current)</span>
+                            <div className="flex items-center gap-2">
+                              <Award size={16} className="text-indigo-600 shrink-0" />
+                              <span className="font-extrabold text-xs text-gray-900 truncate">{source.name}</span>
+                            </div>
+                            <div className="flex items-center gap-2 text-[11px] text-gray-600 pt-0.5 font-medium">
+                              <span>Max: <strong className="text-gray-900">{source.maxMarks}</strong></span>
+                              {source.co && source.co !== 'NONE' && (
+                                <span className="px-1.5 py-0.2 bg-indigo-50 text-indigo-700 rounded font-bold text-[10px]">
+                                  {source.co}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Target */}
+                          <div className="bg-white border border-emerald-200 rounded-xl p-3 shadow-2xs space-y-1">
+                            <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-600">Target (New)</span>
+                            <div className="flex items-center gap-2">
+                              <CheckSquare size={16} className="text-emerald-600 shrink-0" />
+                              <span className="font-extrabold text-xs text-gray-900 truncate">{displayTargetName}</span>
+                            </div>
+                            <div className="flex items-center gap-2 text-[11px] text-gray-600 pt-0.5 font-medium">
+                              <span>Max: <strong className="text-gray-900">{tMax}</strong></span>
+                              <span className="px-1.5 py-0.2 bg-emerald-50 text-emerald-700 rounded font-bold text-[10px]">
+                                {isTargetAttendance ? 'No CO' : (theoryTransferModal.targetCO || 'CO1')}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-50 border border-amber-200/80 rounded-xl text-amber-900 text-xs">
+                          <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                          <span><strong>{marksCount} student(s)</strong> currently have marks that will be transferred.</span>
+                        </div>
+                      </div>
+
+                      {/* Controls */}
+                      <div className="space-y-4 text-xs">
+                        {/* Mode & Target selector */}
+                        <div className="space-y-2">
+                          <label className="font-bold text-gray-700">Select Target Assessment:</label>
+                          <div className="space-y-2">
+                            {availableNewTypes.length > 0 && (
+                              <div>
+                                <label className="text-[11px] text-gray-500 font-semibold mb-1 block">Convert to a New Assessment Type:</label>
+                                <select
+                                  value={targetMode === 'new' ? targetType : ''}
+                                  onChange={e => {
+                                    const val = e.target.value
+                                    setTheoryTransferModal(prev => ({
+                                      ...prev,
+                                      targetMode: 'new',
+                                      targetType: val,
+                                      targetCO: val === 'attendance' ? 'NONE' : (prev.targetCO !== 'NONE' ? prev.targetCO : (availableCourseCOs[0] || 'CO1'))
+                                    }))
+                                  }}
+                                  className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs"
+                                >
+                                  <option value="" disabled>-- Choose New Assessment Type --</option>
+                                  {availableNewTypes.map(t => (
+                                    <option key={t.type} value={t.type}>
+                                      Convert to {t.label} (New)
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+
+                            {existingTargets.length > 0 && (
+                              <div className="pt-1">
+                                <label className="text-[11px] text-gray-500 font-semibold mb-1 block">Or Transfer Marks Into an Existing Assessment:</label>
+                                <select
+                                  value={targetMode === 'existing' ? targetAssessmentId : ''}
+                                  onChange={e => {
+                                    const val = e.target.value
+                                    const sel = existingTargets.find(a => a._id === val)
+                                    setTheoryTransferModal(prev => ({
+                                      ...prev,
+                                      targetMode: 'existing',
+                                      targetAssessmentId: val,
+                                      targetMaxMarks: sel?.maxMarks || prev.targetMaxMarks,
+                                      targetCO: sel?.co || prev.targetCO
+                                    }))
+                                  }}
+                                  className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs"
+                                >
+                                  <option value="" disabled>-- Choose Existing Assessment --</option>
+                                  {existingTargets.map(a => (
+                                    <option key={a._id} value={a._id}>
+                                      Transfer into {a.name} (Max: {a.maxMarks}{a.co && a.co !== 'NONE' ? `, ${a.co}` : ''})
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* CO & Max Marks */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                          {/* Target CO */}
+                          <div className="space-y-1.5">
+                            <label className="font-bold text-gray-700">Target Course Outcome (CO):</label>
+                            {isTargetAttendance ? (
+                              <div className="px-3 py-2 bg-gray-100 border border-gray-200 rounded-xl text-gray-500 font-semibold text-xs">
+                                Attendance has no CO
+                              </div>
+                            ) : (
+                              <select
+                                value={theoryTransferModal.targetCO || 'NONE'}
+                                onChange={e => setTheoryTransferModal(prev => ({ ...prev, targetCO: e.target.value }))}
+                                className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs"
+                              >
+                                <option value="NONE">None</option>
+                                {availableCourseCOs.map(co => (
+                                  <option key={co} value={co}>{co}</option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+
+                          {/* Target Max Marks */}
+                          <div className="space-y-1.5">
+                            <label className="font-bold text-gray-700">Target Max Marks:</label>
+                            <input
+                              type="number"
+                              min="1"
+                              max="100"
+                              value={theoryTransferModal.targetMaxMarks ?? sMax}
+                              onChange={e => {
+                                const val = e.target.value === '' ? '' : Math.max(1, Number(e.target.value) || sMax)
+                                setTheoryTransferModal(prev => ({ ...prev, targetMaxMarks: val }))
+                              }}
+                              className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl font-extrabold text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Scaling notice */}
+                        <div className="space-y-2">
+                          {tMax === sMax ? (
+                            <div className="flex items-center gap-2 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-xs">
+                              <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+                              <span><strong>Direct 1:1 Transfer:</strong> Both assessments have {tMax} Marks. Student marks will transfer directly.</span>
+                            </div>
+                          ) : (
+                            <div className="p-3 bg-indigo-50/80 border border-indigo-200 rounded-xl space-y-1.5 text-xs text-indigo-950">
+                              <div className="flex items-center gap-2 font-bold text-indigo-900">
+                                <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />
+                                <span>Automatic Proportional Percentage Scaling</span>
+                              </div>
+                              <p className="text-[11px] text-indigo-800 leading-relaxed">
+                                Student marks will be automatically scaled to strictly preserve their original percentage.
+                                <br />
+                                <span className="inline-block mt-1 font-semibold text-indigo-900 bg-white/90 px-2 py-0.5 rounded border border-indigo-200 shadow-2xs">
+                                  Example: A student with {sampleScore}/{sMax} ({samplePct}%) will receive <strong>{scaledSample}/{tMax}</strong> ({samplePct}%).
+                                </span>
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Outcome summary */}
+                        <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 text-[11px] text-gray-600 space-y-1 leading-relaxed">
+                          <p className="font-bold text-gray-800">What happens after confirmation?</p>
+                          <ul className="list-disc pl-4 space-y-0.5">
+                            <li><strong>{source.name}</strong> will be permanently deleted from database.</li>
+                            <li><strong>{displayTargetName}</strong> will hold the transferred student marks.</li>
+                            <li>Marksheet &amp; CO-PO Attainments will update automatically in real-time.</li>
+                          </ul>
+                        </div>
+                      </div>
+
+                      {/* Footer */}
+                      <div className="flex items-center justify-end gap-3 pt-2 border-t border-gray-100">
+                        <button
+                          type="button"
+                          onClick={() => setTheoryTransferModal(null)}
+                          disabled={transferringTheoryMarks}
+                          className="px-4 py-2 border border-gray-300 hover:bg-gray-100 text-gray-700 text-xs font-bold rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleConfirmTheoryTransferMarks}
+                          disabled={transferringTheoryMarks || (targetMode === 'new' && !targetType) || (targetMode === 'existing' && !targetAssessmentId)}
+                          className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold rounded-xl shadow-md transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          {transferringTheoryMarks ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <ArrowRightLeft size={14} />
+                          )}
+                          <span>{transferringTheoryMarks ? 'Transferring Marks...' : 'Confirm & Transfer Marks'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })(),
+              document.body
+            )}
 
               {/* Reference Notes Modal */}
               <ReferenceNotesModal
