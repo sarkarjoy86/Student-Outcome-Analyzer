@@ -261,7 +261,7 @@ export default function EvaluationAnalytics({ evaluationId, onBack }) {
         </tr>
         <tr>
           <td style="font-weight: bold; background-color: #f9fafb;">Course Instructor:</td>
-          <td>${teacher?.fullName || 'N/A'}</td>
+          <td>${teacher?.fullName || 'N/A'}${teacher?.designation ? ', ' + teacher.designation : ''}</td>
         </tr>
         <tr>
           <td style="font-weight: bold; background-color: #f9fafb;">Batch & Section:</td>

@@ -140,7 +140,7 @@ export default function StudentFeedbackReport({
   const courseTitle = course.courseName || 'Data Communications'
   const teacher = offering?.teacher || {}
   const teacherName = teacher.fullName || teacher.name || 'Instructor'
-  const teacherDesignation = teacher.designation || 'Lecturer / Assistant Professor'
+  const teacherDesignation = teacher.designation || 'Lecturer'
 
   // Safe field resolvers for metadata (prevents React child object errors)
   const semObj = offering?.semester && typeof offering.semester === 'object' ? offering.semester : null

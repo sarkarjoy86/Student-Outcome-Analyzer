@@ -41,6 +41,12 @@ function getGrade(total) {
 }
 
 export default function LabMarksheet({ offering }) {
+  const isIDP = Boolean(
+    (offering?.course?.courseCode || '').replace(/\s+/g, '').toUpperCase() === 'CSE301' ||
+    (offering?.course?.courseName || '').toLowerCase().includes('integrated design project') ||
+    (offering?.course?.courseTitle || '').toLowerCase().includes('integrated design project')
+  )
+
   const [data, setData]             = useState(null)
   const [loading, setLoading]       = useState(true)
   const [error, setError]           = useState('')
@@ -212,7 +218,7 @@ export default function LabMarksheet({ offering }) {
                   className="px-3 py-2 border border-green-300 text-center bg-green-50/90 min-w-[95px]"
                 >
                   <div className="text-xs font-bold text-green-950 tracking-tight whitespace-nowrap">
-                    {COMPONENT_LABELS[comp.key] || comp.name}
+                    {isIDP ? comp.name : (COMPONENT_LABELS[comp.key] || comp.name)}
                   </div>
                   {comp.co && (
                     <div className="text-[10px] font-semibold text-green-700 leading-tight">

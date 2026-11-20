@@ -331,6 +331,11 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
   }, [propOffering])
 
   const isSessional = offering?.course?.courseType === 'sessional'
+  const isIDP = Boolean(
+    (offering?.course?.courseCode || '').replace(/\s+/g, '').toUpperCase() === 'CSE301' ||
+    (offering?.course?.courseName || '').toLowerCase().includes('integrated design project') ||
+    (offering?.course?.courseTitle || '').toLowerCase().includes('integrated design project')
+  )
 
   const [activeTab, setActiveTab] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -365,7 +370,9 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
       const actRes = await apiService.getRecentActivities(offId)
       if (actRes?.activities) {
         const formattedActs = actRes.activities.map(act => {
-          const diffMs = Date.now() - new Date(act.createdAt).getTime()
+          const actId = act._id || act.id || Math.random().toString(36).substr(2, 9)
+          const dateVal = act.createdAt ? new Date(act.createdAt) : new Date()
+          const diffMs = Date.now() - dateVal.getTime()
           const diffMins = Math.floor(diffMs / 60000)
           const diffHours = Math.floor(diffMins / 60)
           const diffDays = Math.floor(diffHours / 24)
@@ -374,7 +381,19 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
           if (diffDays > 0) relativeTime = `${diffDays} day${diffDays > 1 ? 's' : ''} ago`
           else if (diffHours > 0) relativeTime = `${diffHours} hour${diffHours > 1 ? 's' : ''} ago`
           else if (diffMins > 0) relativeTime = `${diffMins} min${diffMins > 1 ? 's' : ''} ago`
-          return { ...act, relativeTime }
+
+          const message = act.description || act.msg || act.action || 'Activity recorded'
+          return {
+            ...act,
+            _id: actId,
+            id: actId,
+            msg: message,
+            description: message,
+            time: relativeTime,
+            relativeTime,
+            createdAt: act.createdAt || new Date().toISOString(),
+            action: act.action || 'Activity'
+          }
         })
         setActivities(formattedActs)
       }
@@ -1035,7 +1054,7 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
       const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24))
 
       if (activityFilter === 'today') {
-        return diffDays === 0
+        return diffDays <= 0
       }
       if (activityFilter === 'yesterday') {
         return diffDays === 1 || diffDays === 2
@@ -1063,9 +1082,9 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
       let label = 'Activity'
       if (action.includes('survey')) label = 'Survey'
       else if (action.includes('marks')) label = 'Marks'
-      else if (action.includes('assessment')) label = 'Assessment'
+      else if (action.includes('assessment') || action.includes('session') || action.includes('cpe') || action.includes('report') || action.includes('lab')) label = 'Assessment'
       else if (action.includes('paper') || action.includes('question')) label = 'Paper'
-      else if (action.includes('mapping') || action.includes('kpi')) label = 'Config'
+      else if (action.includes('mapping') || action.includes('kpi') || action.includes('config') || action.includes('transfer') || action.includes('enroll')) label = 'Config'
 
       if (!groups[label]) {
         groups[label] = {
@@ -1140,6 +1159,11 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
   const allRemindersList = useMemo(() => {
     const list = []
     const isSessional = offering?.course?.courseType === 'sessional'
+  const isIDP = Boolean(
+    (offering?.course?.courseCode || '').replace(/\s+/g, '').toUpperCase() === 'CSE301' ||
+    (offering?.course?.courseName || '').toLowerCase().includes('integrated design project') ||
+    (offering?.course?.courseTitle || '').toLowerCase().includes('integrated design project')
+  )
 
     if (isSessional) {
       // ══════════════════════════════════════════════════════════
@@ -1820,7 +1844,9 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
       // 11. Unpack Recent Activities
       if (actResult.status === 'fulfilled' && actResult.value?.activities) {
         const formattedActs = actResult.value.activities.map(act => {
-          const diffMs = Date.now() - new Date(act.createdAt).getTime()
+          const actId = act._id || act.id || Math.random().toString(36).substr(2, 9)
+          const dateVal = act.createdAt ? new Date(act.createdAt) : new Date()
+          const diffMs = Date.now() - dateVal.getTime()
           const diffMins = Math.floor(diffMs / 60000)
           const diffHours = Math.floor(diffMins / 60)
           const diffDays = Math.floor(diffHours / 24)
@@ -1834,18 +1860,23 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
             relativeTime = `${diffMins} min${diffMins > 1 ? 's' : ''} ago`
           }
 
+          const message = act.description || act.msg || act.action || 'Activity recorded'
           return {
-            id: act._id,
-            msg: act.description,
+            ...act,
+            _id: actId,
+            id: actId,
+            msg: message,
+            description: message,
             time: relativeTime,
-            createdAt: act.createdAt,
-            action: act.action
+            relativeTime,
+            createdAt: act.createdAt || new Date().toISOString(),
+            action: act.action || 'Activity'
           }
         })
         setActivities(formattedActs)
       } else {
         setActivities([
-          { id: 1, msg: `Course Dashboard opened for ${offering.course?.courseCode}`, time: 'Just now' }
+          { id: 1, _id: 1, msg: `Course Dashboard opened for ${offering.course?.courseCode}`, description: `Course Dashboard opened for ${offering.course?.courseCode}`, time: 'Just now', relativeTime: 'Just now', action: 'Activity' }
         ])
       }
 
@@ -1860,8 +1891,10 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
     if (!window.confirm('Are you sure you want to clear all recent activity logs for this course? This action cannot be undone.')) {
       return
     }
+    const offId = offering?._id || propOffering?._id
+    if (!offId) return
     try {
-      await apiService.resetRecentActivities(offering._id)
+      await apiService.resetRecentActivities(offId)
       setActivities([])
     } catch (err) {
       console.error(err)
@@ -2946,10 +2979,32 @@ function EditorLoadingFallback() {
           { id: 'evaluation', label: 'Course Survey', icon: MessageSquare },
           { id: 'questionBank', label: 'Question Archives', icon: FolderOpen },
         ];
-        const tabs = isSessional ? sessionalTabs : theoryTabs;
+        const idpTabs = [
+          { id: 'overview', label: 'Course Overview', icon: BookOpen },
+          { id: 'coMapping', label: 'CO-PO Mapping', icon: Network },
+          { id: 'students', label: 'Student Table', icon: Users },
+          { id: 'labSetup', label: 'Project Setup', icon: FlaskConical },
+          { id: 'labCPE', label: 'Project Proposal', icon: PenLine },
+          { id: 'labReport', label: 'Term Final Presentation', icon: Presentation },
+          { id: 'labMarksheet', label: 'Marksheet', icon: ClipboardCheck },
+          { id: 'attainment', label: 'Attainment', icon: Award },
+          { id: 'reports', label: 'Reports', icon: BarChart3 },
+          { id: 'evaluation', label: 'Course Survey', icon: MessageSquare },
+        ];
+        const tabs = isIDP ? idpTabs : isSessional ? sessionalTabs : theoryTabs;
         return (
           <div className="no-print bg-white rounded-xl shadow-md border border-gray-150 p-2 flex flex-wrap gap-1">
-            {isSessional ? (
+            {isIDP ? (
+              <div className="w-full flex items-center justify-between px-2 pb-1.5 border-b border-emerald-100 mb-1">
+                <div className="flex items-center gap-2">
+                  <Award size={14} className="text-emerald-700" />
+                  <span className="text-xs font-bold text-emerald-800 uppercase tracking-wide">Integrated Design Project (CSE 301) — Project Showcasing & Evaluation</span>
+                </div>
+                <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
+                  Proposal (50%) + Final Presentation (50%)
+                </span>
+              </div>
+            ) : isSessional ? (
               <div className="w-full flex items-center gap-2 px-2 pb-1.5 border-b border-emerald-100 mb-1">
                 <FlaskConical size={14} className="text-emerald-700" />
                 <span className="text-xs font-bold text-emerald-800 uppercase tracking-wide">Sessional / Lab Course</span>
@@ -3250,13 +3305,104 @@ function EditorLoadingFallback() {
                         projectReport: 'Project / Thesis Report'
                       }
 
-                      // Helper to get formatted date
-                      const getComponentDateStr = (comp) => {
+                      // Helper to get formatted creation date
+                      const getComponentCreationDate = (comp) => {
+                        let dateObj = null
+
+                        // 1. Direct comp.createdAt
+                        if (comp.createdAt) {
+                          const d = new Date(comp.createdAt)
+                          if (!isNaN(d.getTime())) dateObj = d
+                        }
+
+                        // 2. Check comp._id hex timestamp if ObjectId
+                        if (!dateObj && comp._id) {
+                          try {
+                            const hex = comp._id.toString().substring(0, 8)
+                            const ts = parseInt(hex, 16) * 1000
+                            if (!isNaN(ts) && ts > 0) dateObj = new Date(ts)
+                          } catch (err) {}
+                        }
+
+                        // 3. For cpe / labReport, check first session creation or date
+                        if (!dateObj && ['cpe', 'labReport'].includes(comp.key)) {
+                          const sessions = (labEvalCOs || []).filter(e => e.componentKey === comp.key && (e.createdAt || e.date))
+                          if (sessions.length > 0) {
+                            sessions.sort((a, b) => (a.evaluationNumber || 0) - (b.evaluationNumber || 0))
+                            const first = sessions[0]
+                            const raw = first.createdAt || first.date
+                            if (raw) {
+                              const d = new Date(raw)
+                              if (!isNaN(d.getTime())) dateObj = d
+                            }
+                          }
+                        }
+
+                        // 4. Check matching question paper createdAt
+                        if (!dateObj) {
+                          const matchingPaper = (qBankPapers || []).find(p => 
+                            p.componentKey === comp.key || 
+                            p.assessment?._labContext?.componentKey === comp.key
+                          )
+                          if (matchingPaper?.createdAt) {
+                            const d = new Date(matchingPaper.createdAt)
+                            if (!isNaN(d.getTime())) dateObj = d
+                          }
+                        }
+
+                        // 5. Check activities for component creation or config
+                        if (!dateObj && Array.isArray(activities) && activities.length > 0) {
+                          const compKeyLower = (comp.key || '').toLowerCase()
+                          const compNameLower = (comp.name || '').toLowerCase()
+                          const matchAct = activities.find(act => {
+                            const msg = (act.msg || act.description || '').toLowerCase()
+                            const isCreate = msg.includes('created') || msg.includes('config') || msg.includes('initial')
+                            if (!isCreate) return false
+                            return msg.includes(compKeyLower) || msg.includes(compNameLower) || msg.includes('lab')
+                          })
+                          if (matchAct && matchAct.createdAt) {
+                            const d = new Date(matchAct.createdAt)
+                            if (!isNaN(d.getTime())) dateObj = d
+                          }
+                        }
+
+                        // 6. Check labAssessmentConfig.createdAt or _id
+                        if (!dateObj && labAssessmentConfig?.createdAt) {
+                          const d = new Date(labAssessmentConfig.createdAt)
+                          if (!isNaN(d.getTime())) dateObj = d
+                        }
+                        if (!dateObj && labAssessmentConfig?._id) {
+                          try {
+                            const hex = labAssessmentConfig._id.toString().substring(0, 8)
+                            const ts = parseInt(hex, 16) * 1000
+                            if (!isNaN(ts) && ts > 0) dateObj = new Date(ts)
+                          } catch (err) {}
+                        }
+
+                        // 7. Check offering.createdAt or offering._id
+                        if (!dateObj && (offering?.createdAt || propOffering?.createdAt)) {
+                          const d = new Date(offering?.createdAt || propOffering?.createdAt)
+                          if (!isNaN(d.getTime())) dateObj = d
+                        }
+                        if (!dateObj && (offering?._id || propOffering?._id)) {
+                          try {
+                            const offId = offering?._id || propOffering?._id
+                            const hex = offId.toString().substring(0, 8)
+                            const ts = parseInt(hex, 16) * 1000
+                            if (!isNaN(ts) && ts > 0) dateObj = new Date(ts)
+                          } catch (err) {}
+                        }
+
+                        if (!dateObj) dateObj = new Date()
+
+                        return dateObj.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+                      }
+
+                      // Helper to get formatted duration / deadline
+                      const getComponentDurationOrDeadline = (comp) => {
                         if (['cpe', 'labReport'].includes(comp.key)) {
-                          // Find sessions for this component that have a date
                           const sessions = (labEvalCOs || []).filter(e => e.componentKey === comp.key && e.date)
-                          if (sessions.length === 0) return '—'
-                          // Sort by evaluationNumber descending to get the last session
+                          if (sessions.length === 0) return 'N/A'
                           sessions.sort((a, b) => (b.evaluationNumber || 0) - (a.evaluationNumber || 0))
                           const last = sessions[0]
                           const d = new Date(last.date)
@@ -3264,16 +3410,52 @@ function EditorLoadingFallback() {
                           const formatted = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-')
                           return `${formatted} (Last Session)`
                         }
-                        // Single components: labFinal, midQuiz, viva, attendance, assignment, project
-                        const raw = comp.date || comp.createdAt
-                        if (raw) {
-                          const d = new Date(raw)
-                          if (!isNaN(d.getTime())) {
-                            return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-')
-                          }
-                          return raw
+
+                        // Check if a saved QP exists for this component
+                        const matchingPaper = (qBankPapers || []).find(p => 
+                          p.componentKey === comp.key || 
+                          p.assessment?._labContext?.componentKey === comp.key ||
+                          (p.assessment?.name && p.assessment.name.toLowerCase().includes(comp.key.toLowerCase()))
+                        )
+                        const qpDuration = matchingPaper?.duration || matchingPaper?.meta?.duration || matchingPaper?.headerCustom?.duration || matchingPaper?.assessment?.examDuration
+                        const qpDeadline = matchingPaper?.deadline || matchingPaper?.meta?.deadline || matchingPaper?.assessment?.deadline
+
+                        // Quiz Test: 20 Minutes standard
+                        if (comp.key === 'quiz') {
+                          return qpDuration || comp.examDuration || comp.duration || '20 Minutes'
                         }
-                        return '—'
+
+                        // Lab Final: 3 Hours standard
+                        if (comp.key === 'labFinal') {
+                          return qpDuration || comp.examDuration || comp.duration || '3 Hours'
+                        }
+
+                        // Mid Term: 90 Minutes standard
+                        if (comp.key === 'midTerm' || comp.key === 'midQuiz') {
+                          return qpDuration || comp.examDuration || comp.duration || '90 Minutes'
+                        }
+
+                        // Assignment / Project / Presentation
+                        if (['assignment', 'project', 'projectReport', 'presentation'].includes(comp.key)) {
+                          const rawDeadline = comp.deadline || qpDeadline
+                          if (rawDeadline) {
+                            const d = new Date(rawDeadline)
+                            if (!isNaN(d.getTime())) {
+                              return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+                            }
+                            return rawDeadline
+                          }
+                          if (qpDuration || comp.examDuration || comp.duration) {
+                            return qpDuration || comp.examDuration || comp.duration
+                          }
+                          return 'N/A'
+                        }
+
+                        if (qpDuration || comp.examDuration || comp.duration) {
+                          return qpDuration || comp.examDuration || comp.duration
+                        }
+
+                        return 'N/A'
                       }
 
                       // Helper to get active session count
@@ -3323,15 +3505,17 @@ function EditorLoadingFallback() {
                             <thead>
                               <tr className="bg-emerald-50/80 text-emerald-900 font-semibold uppercase text-[11px] border-b border-emerald-200 tracking-wider">
                                 <th className="py-3 px-3.5">Component</th>
-                                <th className="py-3 px-3">Date</th>
+                                <th className="py-3 px-3">Creation Date</th>
                                 <th className="py-3 px-3 text-center">Max Marks</th>
                                 <th className="py-3 px-3 text-center">Sessions</th>
+                                <th className="py-3 px-3">Duration / Deadline</th>
                                 <th className="py-3 px-3 text-center">Status</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-gray-150 text-gray-700 font-medium">
                               {enabledComponents.map(comp => {
-                                const dateStr = getComponentDateStr(comp)
+                                const creationDateStr = getComponentCreationDate(comp)
+                                const durationOrDeadlineStr = getComponentDurationOrDeadline(comp)
                                 const sessionsCount = getComponentSessions(comp)
                                 const statusInfo = getComponentStatus(comp)
 
@@ -3339,7 +3523,7 @@ function EditorLoadingFallback() {
                                   <tr key={comp.key} className="hover:bg-emerald-50/30 transition-colors">
                                     <td className="py-3 px-3.5 font-extrabold text-slate-900">{compLabels[comp.key] || comp.name}</td>
                                     <td className="py-3 px-3 text-slate-600 font-semibold whitespace-nowrap">
-                                      {dateStr}
+                                      {creationDateStr}
                                     </td>
                                     <td className="py-3 px-3 text-center">
                                       <span className="inline-block px-2.5 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-200/80 font-black text-xs rounded-md">
@@ -3348,6 +3532,9 @@ function EditorLoadingFallback() {
                                     </td>
                                     <td className="py-3 px-3 text-center font-extrabold text-slate-700">
                                       {sessionsCount}
+                                    </td>
+                                    <td className="py-3 px-3 font-semibold text-slate-700 whitespace-nowrap">
+                                      {durationOrDeadlineStr}
                                     </td>
                                     <td className="py-3 px-3 text-center">
                                       <span className={`text-[11px] px-2.5 py-0.5 rounded-lg font-medium tracking-tight border shadow-2xs ${statusInfo.badge}`}>
@@ -3534,7 +3721,7 @@ function EditorLoadingFallback() {
                       if (action.includes('paper') || action.includes('question')) {
                         return { bg: 'bg-indigo-50 border-indigo-250 text-indigo-700', label: 'Paper' }
                       }
-                      if (action.includes('mapping') || action.includes('kpi')) {
+                      if (action.includes('mapping') || action.includes('kpi') || action.includes('config')) {
                         return { bg: 'bg-amber-50 border-amber-250 text-amber-700', label: 'Config' }
                       }
                       return { bg: 'bg-gray-50 border-gray-250 text-gray-600', label: 'Activity' }
@@ -3611,17 +3798,17 @@ function EditorLoadingFallback() {
                                     {isExpanded && (
                                       <div className="relative border-l border-dotted border-gray-300 ml-[23px] pl-4 mt-2 mb-3 space-y-4">
                                         {group.items.map((act) => (
-                                          <div key={act.id} className="relative select-none text-[11px] leading-relaxed">
+                                          <div key={act.id || act._id} className="relative select-none text-[11px] leading-relaxed">
                                             {/* Sub timeline bullet dot */}
                                             <span className="absolute -left-[19px] top-[5px] h-1.5 w-1.5 rounded-full bg-emerald-500" />
                                             
                                             <div className="text-gray-700 font-medium break-words">
-                                              {act.msg}
+                                              {act.msg || act.description || act.action || 'Activity recorded'}
                                             </div>
                                             
                                             <div className="text-[9px] text-gray-400 mt-0.5 font-semibold flex items-center gap-1">
                                               <Calendar size={8} className="text-gray-300" />
-                                              <span>{act.time}</span>
+                                              <span>{act.time || act.relativeTime || 'Just now'}</span>
                                             </div>
                                           </div>
                                         ))}
@@ -6854,8 +7041,9 @@ function EditorLoadingFallback() {
                       courseInfo={{
                         ...offering.course,
                         courseTitle: offering.course?.courseName,
-                        teacherName: offering.teacher?.fullName,
-                        teacherEmail: offering.teacher?.email,
+                        teacherName: offering.teacher?.fullName || user?.fullName,
+                        teacherEmail: offering.teacher?.email || user?.email,
+                        teacherDesignation: offering.teacher?.designation || user?.designation || 'Lecturer',
                         batchName: offering.batch?.name || offering.batch?.batchName || 'N/A',
                         semesterName: offering.semester?.semesterName,
                         sectionName: sectionDisplayName,
@@ -6926,12 +7114,14 @@ function EditorLoadingFallback() {
             <Suspense fallback={
               <div className="bg-white rounded-2xl shadow-md border p-12 flex flex-col items-center justify-center gap-4">
                 <Loader2 className="animate-spin text-indigo-600" size={36} />
-                <p className="text-gray-500 font-semibold">Loading CPE Marks...</p>
+                <p className="text-gray-500 font-semibold">Loading {isIDP ? 'Project Proposal' : 'CPE Marks'}...</p>
               </div>
             }>
               <LabCPEEntry
                 offering={offering}
                 students={students}
+                componentKey="cpe"
+                componentLabel={isIDP ? 'Project Proposal' : 'CPE'}
                 onMarksSaved={refreshDashboardData}
               />
             </Suspense>
@@ -6941,12 +7131,14 @@ function EditorLoadingFallback() {
             <Suspense fallback={
               <div className="bg-white rounded-2xl shadow-md border p-12 flex flex-col items-center justify-center gap-4">
                 <Loader2 className="animate-spin text-teal-600" size={36} />
-                <p className="text-gray-500 font-semibold">Loading Lab Report...</p>
+                <p className="text-gray-500 font-semibold">Loading {isIDP ? 'Term Final Presentation' : 'Lab Report'}...</p>
               </div>
             }>
-              <LabReportEntry
+              <LabCPEEntry
                 offering={offering}
                 students={students}
+                componentKey="labReport"
+                componentLabel={isIDP ? 'Term Final Presentation' : 'Lab Report'}
                 onMarksSaved={refreshDashboardData}
               />
             </Suspense>

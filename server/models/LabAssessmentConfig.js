@@ -4,7 +4,8 @@ import mongoose from 'mongoose'
 const rubricCriterionSchema = new mongoose.Schema({
   name:     { type: String, required: true, trim: true },
   weight:   { type: Number, required: true, min: 0, max: 100 }, // percentage weight, must sum to 100
-  maxScore: { type: Number, required: true, min: 0 }            // derived: (weight/100) * componentMax
+  maxScore: { type: Number, required: true, min: 0 },           // derived: (weight/100) * componentMax
+  co:       { type: String, trim: true, default: '' }           // optional criterion-level CO mapping (e.g. 'CO1')
 }, { _id: false })
 
 // One component (CPE, Lab Report, Lab Final, Mid/Quiz, Viva, Attendance, etc.)

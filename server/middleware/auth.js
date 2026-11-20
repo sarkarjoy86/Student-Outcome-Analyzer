@@ -33,7 +33,7 @@ export async function requireAuth(req, res, next) {
 
     const decoded = verifyAuthToken(token);
     const user = await User.findById(decoded.userId).select(
-      "_id fullName email role isLoggedIn lastLoginAt createdAt",
+      "_id fullName email role designation isLoggedIn lastLoginAt createdAt",
     );
     if (!user) return res.status(401).json({ message: "Unauthorized" });
 

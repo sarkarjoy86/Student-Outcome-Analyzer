@@ -113,21 +113,39 @@ export async function recalculateAttainments(offeringId) {
 
         const isMulti = ['cpe', 'labReport'].includes(comp.key)
         if (isMulti) {
-          const activeSessions = evalCOList.filter(e => e.componentKey === comp.key && e.isActive !== false && e.co)
-          if (activeSessions.length > 0) {
-            const marksPerSession = compMarks / activeSessions.length
-            activeSessions.forEach(s => {
-              const normCo = s.co.replace(/\s+/g, '').toUpperCase()
-              if (normCo.startsWith('CO')) {
-                coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + marksPerSession
+          const critList = (comp.rubricCriteria && comp.rubricCriteria.length > 0)
+            ? comp.rubricCriteria
+            : (evalCOList.find(e => e.componentKey === comp.key && e.rubricCriteria?.length > 0)?.rubricCriteria || [])
+          const hasCriterionCOs = critList.some(rc => rc.co && rc.co.trim().length > 0)
+
+          if (hasCriterionCOs) {
+            const totalCritMax = critList.reduce((sum, rc) => sum + (parseFloat(rc.maxScore) || parseFloat(rc.weight) || 0), 0) || 1
+            critList.forEach(rc => {
+              if (rc.co) {
+                const normCo = rc.co.replace(/\s+/g, '').toUpperCase()
+                if (normCo.startsWith('CO')) {
+                  const critWeight = ((parseFloat(rc.maxScore) || parseFloat(rc.weight) || 0) / totalCritMax) * compMarks
+                  coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + critWeight
+                }
               }
             })
           } else {
-            const fallbackCo = comp.co || evalCOList.find(e => e.componentKey === comp.key && e.co)?.co
-            if (fallbackCo) {
-              const normCo = fallbackCo.replace(/\s+/g, '').toUpperCase()
-              if (normCo.startsWith('CO')) {
-                coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + compMarks
+            const activeSessions = evalCOList.filter(e => e.componentKey === comp.key && e.isActive !== false && e.co)
+            if (activeSessions.length > 0) {
+              const marksPerSession = compMarks / activeSessions.length
+              activeSessions.forEach(s => {
+                const normCo = s.co.replace(/\s+/g, '').toUpperCase()
+                if (normCo.startsWith('CO')) {
+                  coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + marksPerSession
+                }
+              })
+            } else {
+              const fallbackCo = comp.co || evalCOList.find(e => e.componentKey === comp.key && e.co)?.co
+              if (fallbackCo) {
+                const normCo = fallbackCo.replace(/\s+/g, '').toUpperCase()
+                if (normCo.startsWith('CO')) {
+                  coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + compMarks
+                }
               }
             }
           }
@@ -158,28 +176,51 @@ export async function recalculateAttainments(offeringId) {
 
             const isMulti = ['cpe', 'labReport'].includes(comp.key)
             if (isMulti) {
-              const activeSessions = evalCOList.filter(e => e.componentKey === comp.key && e.isActive !== false && e.co)
-              const activeCount = activeSessions.length > 0 ? activeSessions.length : (comp.numEvaluations || 1)
-              const perEvalWeight = compMarks / activeCount
+              const critList = (comp.rubricCriteria && comp.rubricCriteria.length > 0)
+                ? comp.rubricCriteria
+                : (evalCOList.find(e => e.componentKey === comp.key && e.rubricCriteria?.length > 0)?.rubricCriteria || [])
+              const hasCriterionCOs = critList.some(rc => rc.co && rc.co.trim().length > 0)
 
-              ;(cs.evaluationScores || []).forEach(evScore => {
-                const evCODoc = evalCOList.find(e => e.componentKey === comp.key && e.evaluationNumber === evScore.evaluationNumber)
-                if (evCODoc && evCODoc.isActive !== false && evCODoc.co) {
-                  const normCo = evCODoc.co.replace(/\s+/g, '').toUpperCase()
-                  if (normCo.startsWith('CO')) {
-                    let rawObtained = 0
-                    if (evScore.totalScore !== undefined && evScore.totalScore !== null && Number(evScore.totalScore) > 0) {
-                      rawObtained = Number(evScore.totalScore)
-                    } else if (evScore.scaledScore !== undefined && evScore.scaledScore !== null && Number(evScore.scaledScore) > 0) {
-                      rawObtained = Number(evScore.scaledScore)
-                    } else if (evScore.criterionScores && evScore.criterionScores.length > 0) {
-                      rawObtained = evScore.criterionScores.reduce((acc, c) => acc + (Number(c.score) || 0), 0)
+              if (hasCriterionCOs) {
+                const totalCritMax = critList.reduce((sum, rc) => sum + (parseFloat(rc.maxScore) || parseFloat(rc.weight) || 0), 0) || 1
+                ;(cs.evaluationScores || []).forEach(evScore => {
+                  ;(evScore.criterionScores || []).forEach((csCrit, cIdx) => {
+                    const critDef = critList.find(rc => rc.name === csCrit.criterionName) || critList[cIdx]
+                    const critCO = critDef?.co || csCrit?.co
+                    if (critCO) {
+                      const normCo = critCO.replace(/\s+/g, '').toUpperCase()
+                      if (normCo.startsWith('CO')) {
+                        const critScore = Number(csCrit.score) || 0
+                        const contribution = (critScore / totalCritMax) * compMarks
+                        coObtainedMarks[normCo] = (coObtainedMarks[normCo] || 0) + contribution
+                      }
                     }
-                    const sessionContribution = (Math.min(rawObtained, compMarks) / (compMarks || 1)) * perEvalWeight
-                    coObtainedMarks[normCo] = (coObtainedMarks[normCo] || 0) + sessionContribution
+                  })
+                })
+              } else {
+                const activeSessions = evalCOList.filter(e => e.componentKey === comp.key && e.isActive !== false && e.co)
+                const activeCount = activeSessions.length > 0 ? activeSessions.length : (comp.numEvaluations || 1)
+                const perEvalWeight = compMarks / activeCount
+
+                ;(cs.evaluationScores || []).forEach(evScore => {
+                  const evCODoc = evalCOList.find(e => e.componentKey === comp.key && e.evaluationNumber === evScore.evaluationNumber)
+                  if (evCODoc && evCODoc.isActive !== false && evCODoc.co) {
+                    const normCo = evCODoc.co.replace(/\s+/g, '').toUpperCase()
+                    if (normCo.startsWith('CO')) {
+                      let rawObtained = 0
+                      if (evScore.totalScore !== undefined && evScore.totalScore !== null && Number(evScore.totalScore) > 0) {
+                        rawObtained = Number(evScore.totalScore)
+                      } else if (evScore.scaledScore !== undefined && evScore.scaledScore !== null && Number(evScore.scaledScore) > 0) {
+                        rawObtained = Number(evScore.scaledScore)
+                      } else if (evScore.criterionScores && evScore.criterionScores.length > 0) {
+                        rawObtained = evScore.criterionScores.reduce((acc, c) => acc + (Number(c.score) || 0), 0)
+                      }
+                      const sessionContribution = (Math.min(rawObtained, compMarks) / (compMarks || 1)) * perEvalWeight
+                      coObtainedMarks[normCo] = (coObtainedMarks[normCo] || 0) + sessionContribution
+                    }
                   }
-                }
-              })
+                })
+              }
             } else {
               if (comp.co) {
                 const normCo = comp.co.replace(/\s+/g, '').toUpperCase()
@@ -505,7 +546,7 @@ router.get('/teacher/course-offerings', requireAuth, async (req, res) => {
       .populate('course')
       .populate('batch')
       .populate('semester')
-      .populate('teacher', 'fullName email')
+      .populate('teacher', 'fullName email designation')
       .sort({ createdAt: -1 })
 
     const offeringsWithCounts = await Promise.all(offerings.map(async (offering) => {
@@ -1526,7 +1567,7 @@ router.get('/teacher/course-offerings/:id/combined-batch-spreadsheet', requireAu
       .populate('course')
       .populate('batch')
       .populate('semester')
-      .populate('teacher', 'fullName email')
+      .populate('teacher', 'fullName email designation')
 
     if (!primaryOffering) {
       return res.status(404).json({ message: 'Course offering not found' })
@@ -1541,7 +1582,7 @@ router.get('/teacher/course-offerings/:id/combined-batch-spreadsheet', requireAu
     }
 
     const sisterOfferings = await CourseOffering.find(filter)
-      .populate('teacher', 'fullName email')
+      .populate('teacher', 'fullName email designation')
       .sort({ section: 1 })
 
     const sisterOfferingIds = sisterOfferings.map(s => s._id)

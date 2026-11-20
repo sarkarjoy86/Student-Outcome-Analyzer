@@ -27,7 +27,8 @@ const labEvaluationCOSchema = new mongoose.Schema({
   rubricCriteria: [{
     name:     { type: String, default: '' },
     weight:   { type: Number, default: 0 },  // percentage, must sum to 100
-    maxScore: { type: Number, default: 0 }
+    maxScore: { type: Number, default: 0 },
+    co:       { type: String, trim: true, default: '' }
   }]
 }, { timestamps: true })
 

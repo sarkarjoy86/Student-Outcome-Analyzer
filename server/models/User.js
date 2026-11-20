@@ -23,6 +23,11 @@ const userSchema = new mongoose.Schema(
       enum: ["admin", "user"],
       default: "user",
     },
+    designation: {
+      type: String,
+      trim: true,
+      default: "Lecturer",
+    },
     isLoggedIn: {
       type: Boolean,
       default: false,

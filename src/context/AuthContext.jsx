@@ -352,7 +352,7 @@ export function AuthProvider({ children }) {
     }
   };
 
-  const createUser = async ({ email = "", password = "", fullName = "" }) => {
+  const createUser = async ({ email = "", password = "", fullName = "", designation = "Lecturer" }) => {
     setActionLoading(true);
     try {
       const normalizedEmail = normalizeEmail(email);
@@ -365,6 +365,7 @@ export function AuthProvider({ children }) {
           fullName: fullName.trim(),
           email: normalizedEmail,
           password,
+          designation: designation ? designation.trim() : "Lecturer",
         }),
       });
       
@@ -406,7 +407,7 @@ export function AuthProvider({ children }) {
     }
   };
 
-  const updateUser = async (userId, { fullName = "", email = "" }) => {
+  const updateUser = async (userId, { fullName = "", email = "", designation = "" }) => {
     setActionLoading(true);
     try {
       const normalizedEmail = normalizeEmail(email);
@@ -419,6 +420,7 @@ export function AuthProvider({ children }) {
         body: JSON.stringify({
           fullName: fullName.trim(),
           email: normalizedEmail,
+          designation: designation ? designation.trim() : undefined,
         }),
       });
       await loadAdminUsers();

@@ -12,10 +12,38 @@ import { logActivity } from '../utils/activityLogger.js'
 
 const router = express.Router()
 
+export const IDP_PROJECT_PROPOSAL_CRITERIA = [
+  { name: 'Problem Identification & Understanding', weight: 20, maxScore: 20, co: 'CO1' },
+  { name: 'Methodology/ Design Approach', weight: 25, maxScore: 25, co: 'CO2' },
+  { name: 'Literature Review & Background Study', weight: 25, maxScore: 25, co: 'CO4' },
+  { name: 'Ethical Considerations', weight: 10, maxScore: 10, co: 'CO8' },
+  { name: 'Teamwork, Leadership & Coordination', weight: 10, maxScore: 10, co: 'CO9' },
+  { name: 'Communication & Report Quality', weight: 10, maxScore: 10, co: 'CO10' }
+]
+
+export const IDP_TERM_FINAL_PRESENTATION_CRITERIA = [
+  { name: 'Methodology / Design Approach', weight: 10, maxScore: 10, co: 'CO2' },
+  { name: 'Prototype Design and Implementation', weight: 30, maxScore: 30, co: 'CO3' },
+  { name: 'Use of Modern Tools & Technologies', weight: 10, maxScore: 10, co: 'CO5' },
+  { name: 'Societal, Health, Safety, Legal & Cultural Aspects', weight: 5, maxScore: 5, co: 'CO6' },
+  { name: 'Assessment of System Performance, Sustainability, and Societal Impact', weight: 10, maxScore: 10, co: 'CO7' },
+  { name: 'Ethical Considerations', weight: 5, maxScore: 5, co: 'CO8' },
+  { name: 'Teamwork, Leadership & Coordination', weight: 10, maxScore: 10, co: 'CO9' },
+  { name: 'Communication & Report Quality', weight: 10, maxScore: 10, co: 'CO10' },
+  { name: 'Project & Time Management', weight: 5, maxScore: 5, co: 'CO11' },
+  { name: 'Lifelong Learning & Self-Development', weight: 5, maxScore: 5, co: 'CO12' }
+]
+
+export const isIDPOffering = (offering) => {
+  const code = (offering?.course?.courseCode || '').replace(/\s+/g, '').toUpperCase()
+  const name = (offering?.course?.courseName || offering?.course?.courseTitle || '').toLowerCase()
+  return code === 'CSE301' || name.includes('integrated design project') || name.includes('integrated project design')
+}
+
 // ─── Helper: verify offering belongs to the requesting teacher ──────────────
 async function verifyOfferingAccess(offeringId, userId) {
   const offering = await CourseOffering.findById(offeringId)
-    .populate('course', 'courseType')
+    .populate('course', 'courseType courseCode courseName courseTitle')
     .lean()
   if (!offering) throw { status: 404, message: 'Course offering not found' }
   if (offering.teacher?.toString() !== userId.toString()) {
@@ -38,30 +66,54 @@ async function verifyOfferingAccess(offeringId, userId) {
 router.get('/lab/:offeringId/config', requireAuth, async (req, res) => {
   try {
     const { offeringId } = req.params
-    await verifyOfferingAccess(offeringId, req.user._id)
+    const offering = await verifyOfferingAccess(offeringId, req.user._id)
 
     let config = await LabAssessmentConfig.findOne({ courseOffering: offeringId }).lean()
 
     if (!config) {
-      // Return a sensible default (not saved yet)
-      config = {
-        courseOffering: offeringId,
-        components: [
-          { key: 'cpe',           name: 'CPE',                     maxMarks: 20, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'labReport',     name: 'Lab Report',              maxMarks: 10, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'labFinal',      name: 'Lab Final Exam',          maxMarks: 30, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'midTerm',       name: 'Mid Term Exam',           maxMarks: 20, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'quiz',          name: 'Quiz Test',               maxMarks: 20, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'viva',          name: 'Viva-Voce',               maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'presentation',  name: 'Presentation',            maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'attendance',    name: 'Attendance',              maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'assignment',    name: 'Assignment',              maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'project',       name: 'Project / Thesis',        maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-          { key: 'projectReport', name: 'Project / Thesis Report', maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-        ],
-        totalMarks: 100,
-        isFinalized: false,
-        _isDefault: true  // flag: not yet saved to DB
+      const isIDP = isIDPOffering(offering)
+      if (isIDP) {
+        config = {
+          courseOffering: offeringId,
+          components: [
+            { key: 'cpe',           name: 'Project Proposal',        maxMarks: 50, isEnabled: true,  numEvaluations: 1, scoringMode: 'rubric', rubricCriteria: IDP_PROJECT_PROPOSAL_CRITERIA },
+            { key: 'labReport',     name: 'Term Final Presentation', maxMarks: 50, isEnabled: true,  numEvaluations: 1, scoringMode: 'rubric', rubricCriteria: IDP_TERM_FINAL_PRESENTATION_CRITERIA },
+            { key: 'labFinal',      name: 'Lab Final Exam',          maxMarks: 30, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'midTerm',       name: 'Mid Term Exam',           maxMarks: 20, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'quiz',          name: 'Quiz Test',               maxMarks: 20, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'viva',          name: 'Viva-Voce',               maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'presentation',  name: 'Presentation',            maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'attendance',    name: 'Attendance',              maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'assignment',    name: 'Assignment',              maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'project',       name: 'Project / Thesis',        maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'projectReport', name: 'Project / Thesis Report', maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+          ],
+          totalMarks: 100,
+          isFinalized: false,
+          _isDefault: true,
+          _isIDP: true
+        }
+      } else {
+        // Return a sensible default (not saved yet)
+        config = {
+          courseOffering: offeringId,
+          components: [
+            { key: 'cpe',           name: 'CPE',                     maxMarks: 20, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'labReport',     name: 'Lab Report',              maxMarks: 10, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'labFinal',      name: 'Lab Final Exam',          maxMarks: 30, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'midTerm',       name: 'Mid Term Exam',           maxMarks: 20, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'quiz',          name: 'Quiz Test',               maxMarks: 20, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'viva',          name: 'Viva-Voce',               maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'presentation',  name: 'Presentation',            maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'attendance',    name: 'Attendance',              maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'assignment',    name: 'Assignment',              maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'project',       name: 'Project / Thesis',        maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'projectReport', name: 'Project / Thesis Report', maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+          ],
+          totalMarks: 100,
+          isFinalized: false,
+          _isDefault: true  // flag: not yet saved to DB
+        }
       }
     }
 
@@ -169,11 +221,34 @@ router.post('/lab/:offeringId/config', requireAuth, async (req, res) => {
 router.get('/lab/:offeringId/evaluation-co', requireAuth, async (req, res) => {
   try {
     const { offeringId } = req.params
-    await verifyOfferingAccess(offeringId, req.user._id)
+    const offering = await verifyOfferingAccess(offeringId, req.user._id)
 
-    const mappings = await LabEvaluationCO.find({ courseOffering: offeringId })
+    let mappings = await LabEvaluationCO.find({ courseOffering: offeringId })
       .sort({ componentKey: 1, evaluationNumber: 1 })
       .lean()
+
+    if (mappings.length === 0 && isIDPOffering(offering)) {
+      mappings = [
+        {
+          courseOffering: offeringId,
+          componentKey: 'cpe',
+          evaluationNumber: 1,
+          name: 'Project Proposal',
+          co: 'NONE',
+          isActive: true,
+          rubricCriteria: IDP_PROJECT_PROPOSAL_CRITERIA
+        },
+        {
+          courseOffering: offeringId,
+          componentKey: 'labReport',
+          evaluationNumber: 1,
+          name: 'Term Final Presentation',
+          co: 'NONE',
+          isActive: true,
+          rubricCriteria: IDP_TERM_FINAL_PRESENTATION_CRITERIA
+        }
+      ]
+    }
 
     res.json({ success: true, mappings })
   } catch (err) {
@@ -994,21 +1069,39 @@ router.get('/lab/:offeringId/student-co-data', requireAuth, async (req, res) => 
 
       const isMulti = ['cpe', 'labReport'].includes(comp.key)
       if (isMulti) {
-        const activeSessions = evalCOList.filter(e => e.componentKey === comp.key && e.isActive !== false && e.co)
-        if (activeSessions.length > 0) {
-          const marksPerSession = compMarks / activeSessions.length
-          activeSessions.forEach(s => {
-            const normCo = s.co.replace(/\s+/g, '').toUpperCase()
-            if (normCo.startsWith('CO')) {
-              coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + marksPerSession
+        const critList = (comp.rubricCriteria && comp.rubricCriteria.length > 0)
+          ? comp.rubricCriteria
+          : (evalCOList.find(e => e.componentKey === comp.key && e.rubricCriteria?.length > 0)?.rubricCriteria || [])
+        const hasCriterionCOs = critList.some(rc => rc.co && rc.co.trim().length > 0)
+
+        if (hasCriterionCOs) {
+          const totalCritMax = critList.reduce((sum, rc) => sum + (parseFloat(rc.maxScore) || parseFloat(rc.weight) || 0), 0) || 1
+          critList.forEach(rc => {
+            if (rc.co) {
+              const normCo = rc.co.replace(/\s+/g, '').toUpperCase()
+              if (normCo.startsWith('CO')) {
+                const critWeight = ((parseFloat(rc.maxScore) || parseFloat(rc.weight) || 0) / totalCritMax) * compMarks
+                coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + critWeight
+              }
             }
           })
         } else {
-          const fallbackCo = comp.co || evalCOList.find(e => e.componentKey === comp.key && e.co)?.co
-          if (fallbackCo) {
-            const normCo = fallbackCo.replace(/\s+/g, '').toUpperCase()
-            if (normCo.startsWith('CO')) {
-              coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + compMarks
+          const activeSessions = evalCOList.filter(e => e.componentKey === comp.key && e.isActive !== false && e.co)
+          if (activeSessions.length > 0) {
+            const marksPerSession = compMarks / activeSessions.length
+            activeSessions.forEach(s => {
+              const normCo = s.co.replace(/\s+/g, '').toUpperCase()
+              if (normCo.startsWith('CO')) {
+                coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + marksPerSession
+              }
+            })
+          } else {
+            const fallbackCo = comp.co || evalCOList.find(e => e.componentKey === comp.key && e.co)?.co
+            if (fallbackCo) {
+              const normCo = fallbackCo.replace(/\s+/g, '').toUpperCase()
+              if (normCo.startsWith('CO')) {
+                coMaxMarks[normCo] = (coMaxMarks[normCo] || 0) + compMarks
+              }
             }
           }
         }
@@ -1039,28 +1132,51 @@ router.get('/lab/:offeringId/student-co-data', requireAuth, async (req, res) => 
 
         const isMulti = ['cpe', 'labReport'].includes(comp.key)
         if (isMulti) {
-          const activeSessions = evalCOList.filter(e => e.componentKey === comp.key && e.isActive !== false && e.co)
-          const activeCount = activeSessions.length > 0 ? activeSessions.length : (comp.numEvaluations || 1)
-          const perEvalWeight = compMarks / activeCount
+          const critList = (comp.rubricCriteria && comp.rubricCriteria.length > 0)
+            ? comp.rubricCriteria
+            : (evalCOList.find(e => e.componentKey === comp.key && e.rubricCriteria?.length > 0)?.rubricCriteria || [])
+          const hasCriterionCOs = critList.some(rc => rc.co && rc.co.trim().length > 0)
 
-          ;(cs.evaluationScores || []).forEach(evScore => {
-            const evCODoc = evalCOList.find(e => e.componentKey === comp.key && e.evaluationNumber === evScore.evaluationNumber)
-            if (evCODoc?.isActive !== false && evCODoc?.co) {
-              const normCo = evCODoc.co.replace(/\s+/g, '').toUpperCase()
-              if (normCo.startsWith('CO')) {
-                let rawObtained = 0
-                if (evScore.totalScore !== undefined && evScore.totalScore !== null && Number(evScore.totalScore) > 0) {
-                  rawObtained = Number(evScore.totalScore)
-                } else if (evScore.scaledScore !== undefined && evScore.scaledScore !== null && Number(evScore.scaledScore) > 0) {
-                  rawObtained = Number(evScore.scaledScore)
-                } else if (evScore.criterionScores && evScore.criterionScores.length > 0) {
-                  rawObtained = evScore.criterionScores.reduce((acc, c) => acc + (Number(c.score) || 0), 0)
+          if (hasCriterionCOs) {
+            const totalCritMax = critList.reduce((sum, rc) => sum + (parseFloat(rc.maxScore) || parseFloat(rc.weight) || 0), 0) || 1
+            ;(cs.evaluationScores || []).forEach(evScore => {
+              ;(evScore.criterionScores || []).forEach((csCrit, cIdx) => {
+                const critDef = critList.find(rc => rc.name === csCrit.criterionName) || critList[cIdx]
+                const critCO = critDef?.co || csCrit?.co
+                if (critCO) {
+                  const normCo = critCO.replace(/\s+/g, '').toUpperCase()
+                  if (normCo.startsWith('CO')) {
+                    const critScore = Number(csCrit.score) || 0
+                    const contribution = (critScore / totalCritMax) * compMarks
+                    coObtained[normCo] = (coObtained[normCo] || 0) + contribution
+                  }
                 }
-                const sessionContribution = (Math.min(rawObtained, compMarks) / (compMarks || 1)) * perEvalWeight
-                coObtained[normCo] = (coObtained[normCo] || 0) + sessionContribution
+              })
+            })
+          } else {
+            const activeSessions = evalCOList.filter(e => e.componentKey === comp.key && e.isActive !== false && e.co)
+            const activeCount = activeSessions.length > 0 ? activeSessions.length : (comp.numEvaluations || 1)
+            const perEvalWeight = compMarks / activeCount
+
+            ;(cs.evaluationScores || []).forEach(evScore => {
+              const evCODoc = evalCOList.find(e => e.componentKey === comp.key && e.evaluationNumber === evScore.evaluationNumber)
+              if (evCODoc?.isActive !== false && evCODoc?.co) {
+                const normCo = evCODoc.co.replace(/\s+/g, '').toUpperCase()
+                if (normCo.startsWith('CO')) {
+                  let rawObtained = 0
+                  if (evScore.totalScore !== undefined && evScore.totalScore !== null && Number(evScore.totalScore) > 0) {
+                    rawObtained = Number(evScore.totalScore)
+                  } else if (evScore.scaledScore !== undefined && evScore.scaledScore !== null && Number(evScore.scaledScore) > 0) {
+                    rawObtained = Number(evScore.scaledScore)
+                  } else if (evScore.criterionScores && evScore.criterionScores.length > 0) {
+                    rawObtained = evScore.criterionScores.reduce((acc, c) => acc + (Number(c.score) || 0), 0)
+                  }
+                  const sessionContribution = (Math.min(rawObtained, compMarks) / (compMarks || 1)) * perEvalWeight
+                  coObtained[normCo] = (coObtained[normCo] || 0) + sessionContribution
+                }
               }
-            }
-          })
+            })
+          }
         } else {
           if (comp.co) {
             const normCo = comp.co.replace(/\s+/g, '').toUpperCase()

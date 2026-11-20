@@ -299,6 +299,40 @@ export default function Dashboard({ onSelectOffering }) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleSwitchToTheoryCourses = () => {
+    setSelectedPoRecOffering(null);
+    setShowBatchSelectModal(false);
+    setSelectedCourseGroup(null);
+    setSelectedCategory('theory');
+    resetFilters();
+    const url = new URL(window.location.href);
+    url.searchParams.delete("course");
+    url.searchParams.delete("batch");
+    url.searchParams.delete("offering");
+    url.searchParams.delete("tab");
+    url.searchParams.delete("paper");
+    url.searchParams.delete("view");
+    window.history.pushState({ view: "dashboard", category: "theory" }, "", url.toString());
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSwitchToSessionalCourses = () => {
+    setSelectedPoRecOffering(null);
+    setShowBatchSelectModal(false);
+    setSelectedCourseGroup(null);
+    setSelectedCategory('sessional');
+    resetFilters();
+    const url = new URL(window.location.href);
+    url.searchParams.delete("course");
+    url.searchParams.delete("batch");
+    url.searchParams.delete("offering");
+    url.searchParams.delete("tab");
+    url.searchParams.delete("paper");
+    url.searchParams.delete("view");
+    window.history.pushState({ view: "dashboard", category: "sessional" }, "", url.toString());
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   // Synchronize browser history (Browser Back/Forward, Mouse 3/4, Alt+Left) and URL query parameters
   useEffect(() => {
     const handlePopState = (e) => {
@@ -467,14 +501,36 @@ export default function Dashboard({ onSelectOffering }) {
           <div className="space-y-6 animate-fadeIn">
             {/* Top Navigation Bar */}
             <div className="flex items-center justify-between flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={handleBackFromPoRec}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-emerald-50 text-gray-700 hover:text-emerald-800 rounded-xl border border-gray-200 hover:border-emerald-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
-              >
-                <ArrowLeft size={15} className="group-hover:-translate-x-1 transition-transform text-emerald-700" />
-                <span>Back to Course Sections</span>
-              </button>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleBackFromPoRec}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-emerald-50 text-gray-700 hover:text-emerald-800 rounded-xl border border-gray-200 hover:border-emerald-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
+                >
+                  <ArrowLeft size={15} className="group-hover:-translate-x-1 transition-transform text-emerald-700" />
+                  <span>Back to Course Sections</span>
+                </button>
+
+                {(selectedCourseGroup?.courseType || selectedCategory) === 'sessional' ? (
+                  <button
+                    type="button"
+                    onClick={handleSwitchToTheoryCourses}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-green-50 text-gray-700 hover:text-green-800 rounded-xl border border-gray-200 hover:border-green-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
+                  >
+                    <BookOpen size={14} className="group-hover:scale-110 transition-transform text-green-700" />
+                    <span>Back to Theory Courses</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleSwitchToSessionalCourses}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-blue-50 text-gray-700 hover:text-blue-800 rounded-xl border border-gray-200 hover:border-blue-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
+                  >
+                    <FlaskConical size={14} className="group-hover:scale-110 transition-transform text-blue-700" />
+                    <span>Back to Sessional Courses</span>
+                  </button>
+                )}
+              </div>
 
               <div className="flex items-center gap-2 text-xs font-semibold text-gray-500 bg-white px-3.5 py-1.5 rounded-xl border border-gray-200 shadow-2xs flex-wrap">
                 <span>Course: <strong className="text-gray-800">{selectedCourseGroup?.courseCode}</strong></span>
@@ -503,15 +559,37 @@ export default function Dashboard({ onSelectOffering }) {
           /* Smooth Professional Drill-Down Section Selection View */
           <div className="space-y-6 animate-fadeIn">
             {/* Top Navigation & Session Info */}
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={handleBackToAllCourses}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-green-50 text-gray-700 hover:text-green-800 rounded-xl border border-gray-200 hover:border-green-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
-              >
-                <ArrowLeft size={15} className="group-hover:-translate-x-1 transition-transform text-green-700" />
-                <span>Back to All Courses</span>
-              </button>
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleBackToAllCourses}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-green-50 text-gray-700 hover:text-green-800 rounded-xl border border-gray-200 hover:border-green-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
+                >
+                  <ArrowLeft size={15} className="group-hover:-translate-x-1 transition-transform text-green-700" />
+                  <span>Back to All Courses</span>
+                </button>
+
+                {(selectedCourseGroup?.courseType || selectedCategory) === 'sessional' ? (
+                  <button
+                    type="button"
+                    onClick={handleSwitchToTheoryCourses}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-green-50 text-gray-700 hover:text-green-800 rounded-xl border border-gray-200 hover:border-green-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
+                  >
+                    <BookOpen size={14} className="group-hover:scale-110 transition-transform text-green-700" />
+                    <span>Back to Theory Courses</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleSwitchToSessionalCourses}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-blue-50 text-gray-700 hover:text-blue-800 rounded-xl border border-gray-200 hover:border-blue-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
+                  >
+                    <FlaskConical size={14} className="group-hover:scale-110 transition-transform text-blue-700" />
+                    <span>Back to Sessional Courses</span>
+                  </button>
+                )}
+              </div>
 
               <span className="text-xs font-semibold text-gray-500 bg-white px-3 py-1.5 rounded-lg border border-gray-200 shadow-2xs">
                 Session: <strong className="text-gray-700">{selectedCourseGroup.sessionName}</strong>
@@ -763,19 +841,41 @@ export default function Dashboard({ onSelectOffering }) {
           /* CATEGORY COURSES VIEW: Shows courses for selected category with Back button & Filters */
           <div className="space-y-6 animate-fadeIn">
             {/* Top Navigation */}
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedCategory(null)
-                  setSelectedCourseGroup(null)
-                  resetFilters()
-                }}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-green-50 text-gray-700 hover:text-green-800 rounded-xl border border-gray-200 hover:border-green-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
-              >
-                <ArrowLeft size={15} className="group-hover:-translate-x-1 transition-transform text-green-700" />
-                <span>Back to Course Categories</span>
-              </button>
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory(null)
+                    setSelectedCourseGroup(null)
+                    resetFilters()
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-green-50 text-gray-700 hover:text-green-800 rounded-xl border border-gray-200 hover:border-green-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
+                >
+                  <ArrowLeft size={15} className="group-hover:-translate-x-1 transition-transform text-green-700" />
+                  <span>Back to Course Categories</span>
+                </button>
+
+                {selectedCategory === 'sessional' ? (
+                  <button
+                    type="button"
+                    onClick={handleSwitchToTheoryCourses}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-green-50 text-gray-700 hover:text-green-800 rounded-xl border border-gray-200 hover:border-green-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
+                  >
+                    <BookOpen size={14} className="group-hover:scale-110 transition-transform text-green-700" />
+                    <span>Back to Theory Courses</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleSwitchToSessionalCourses}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-blue-50 text-gray-700 hover:text-blue-800 rounded-xl border border-gray-200 hover:border-blue-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
+                  >
+                    <FlaskConical size={14} className="group-hover:scale-110 transition-transform text-blue-700" />
+                    <span>Back to Sessional Courses</span>
+                  </button>
+                )}
+              </div>
 
               <span className="text-xs font-semibold text-gray-500 bg-white px-3 py-1.5 rounded-lg border border-gray-200 shadow-2xs">
                 Session: <strong className="text-gray-700">{activeTerm} ({activeYear})</strong>

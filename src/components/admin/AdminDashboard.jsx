@@ -84,6 +84,7 @@ export default function AdminDashboard() {
     fullName: "",
     email: "",
     password: "",
+    designation: "Lecturer",
   });
   const [resetForm, setResetForm] = useState({
     email: "",
@@ -91,7 +92,7 @@ export default function AdminDashboard() {
   });
 
   const [editingTeacher, setEditingTeacher] = useState(null);
-  const [editTeacherForm, setEditTeacherForm] = useState({ fullName: "", emailPrefix: "" });
+  const [editTeacherForm, setEditTeacherForm] = useState({ fullName: "", emailPrefix: "", designation: "Lecturer" });
 
   const [facultySearchQuery, setFacultySearchQuery] = useState("");
   const [facultySortBy, setFacultySortBy] = useState(() => {
@@ -134,6 +135,7 @@ export default function AdminDashboard() {
     courseType: "theory",
   });
   const [editingCourseId, setEditingCourseId] = useState(null);
+  const [courseFilterType, setCourseFilterType] = useState("ALL");
   const [courseFilterLevel, setCourseFilterLevel] = useState("ALL");
   const [courseFilterTerm, setCourseFilterTerm] = useState("ALL");
   const [selectedCourse, setSelectedCourse] = useState(null);
@@ -224,8 +226,10 @@ export default function AdminDashboard() {
   const [offeringFilterSemester, setOfferingFilterSemester] = useState("current");
   const [offeringFilterSemesterName, setOfferingFilterSemesterName] = useState("ALL");
   const [offeringFilterYear, setOfferingFilterYear] = useState("ALL");
+  const [offeringFilterCourseType, setOfferingFilterCourseType] = useState("ALL");
   const [offeringFilterLevel, setOfferingFilterLevel] = useState("ALL");
   const [offeringFilterCourseTerm, setOfferingFilterCourseTerm] = useState("ALL");
+  const [offeringCourseTypeFilter, setOfferingCourseTypeFilter] = useState("ALL");
   const [offeringCourseLevelFilter, setOfferingCourseLevelFilter] = useState("ALL");
   const [offeringCourseTermFilter, setOfferingCourseTermFilter] = useState("ALL");
   const [offeringMode, setOfferingMode] = useState("create"); // 'create' | 'replace'
@@ -752,8 +756,9 @@ export default function AdminDashboard() {
         fullName: fullName.trim(),
         email: finalEmail,
         password: password.trim(),
+        designation: (newUserForm.designation || "Lecturer").trim(),
       });
-      setNewUserForm({ fullName: "", email: "", emailPrefix: "", password: "" });
+      setNewUserForm({ fullName: "", email: "", emailPrefix: "", password: "", designation: "Lecturer" });
     } catch (error) {
       console.error("Failed to create user");
     }
@@ -795,12 +800,13 @@ export default function AdminDashboard() {
     setEditTeacherForm({
       fullName: teacher.fullName || "",
       emailPrefix: prefix,
+      designation: teacher.designation || "Lecturer",
     });
   };
 
   const handleCancelEditTeacher = () => {
     setEditingTeacher(null);
-    setEditTeacherForm({ fullName: "", emailPrefix: "" });
+    setEditTeacherForm({ fullName: "", emailPrefix: "", designation: "Lecturer" });
   };
 
   const handleSaveTeacher = async (e) => {
@@ -821,9 +827,10 @@ export default function AdminDashboard() {
       await updateUser(editingTeacher.id || editingTeacher._id, {
         fullName: name,
         email: finalEmail,
+        designation: (editTeacherForm.designation || "Lecturer").trim(),
       });
       setEditingTeacher(null);
-      setEditTeacherForm({ fullName: "", emailPrefix: "" });
+      setEditTeacherForm({ fullName: "", emailPrefix: "", designation: "Lecturer" });
       alert("Faculty member details updated successfully.");
     } catch (error) {
       console.error("Failed to update teacher:", error);
@@ -1489,13 +1496,19 @@ export default function AdminDashboard() {
     // Resolve course
     const c = offering.course?._id ? offering.course : courses.find((crs) => String(crs._id) === String(offering.course));
 
-    // 3. Level Filter (1, 2, 3, 4) - active in ALL modes
+    // 3. Course Type Filter (theory, sessional) - active in ALL modes
+    if (offeringFilterCourseType !== 'ALL') {
+      const type = c?.courseType || 'theory';
+      if (type !== offeringFilterCourseType) return false;
+    }
+
+    // 4. Level Filter (1, 2, 3, 4) - active in ALL modes
     if (offeringFilterLevel !== 'ALL') {
       const lvl = String(c?.level || '');
       if (lvl !== String(offeringFilterLevel)) return false;
     }
 
-    // 4. Course Term Filter (I, II) - active in ALL modes
+    // 5. Course Term Filter (I, II) - active in ALL modes
     if (offeringFilterCourseTerm !== 'ALL') {
       const trm = String(c?.term || '').toUpperCase();
       if (trm !== String(offeringFilterCourseTerm).toUpperCase()) return false;
@@ -1504,8 +1517,12 @@ export default function AdminDashboard() {
     return true;
   });
 
-  // Filter courses by Level and Term in Master Course Directory
+  // Filter courses by Type, Level and Term in Master Course Directory
   const filteredCourses = courses.filter((c) => {
+    if (courseFilterType !== 'ALL') {
+      const type = c.courseType || 'theory';
+      if (type !== courseFilterType) return false;
+    }
     if (courseFilterLevel !== 'ALL') {
       const lvl = String(c.level || '1');
       if (lvl !== String(courseFilterLevel)) return false;
@@ -1550,8 +1567,9 @@ export default function AdminDashboard() {
     return list;
   }, [users, facultySearchQuery, facultySortBy]);
 
-  // Master courses filtered by Level & Term for Create Course Offering form
+  // Master courses filtered by Type, Level & Term for Create Course Offering form
   const selectableMasterCourses = courses.filter((c) => {
+    if (offeringCourseTypeFilter !== "ALL" && (c.courseType || "theory") !== offeringCourseTypeFilter) return false;
     if (offeringCourseLevelFilter !== "ALL" && String(c.level || "1") !== String(offeringCourseLevelFilter)) return false;
     if (offeringCourseTermFilter !== "ALL" && String(c.term || "I").toUpperCase() !== String(offeringCourseTermFilter).toUpperCase()) return false;
     return true;
@@ -1707,6 +1725,32 @@ export default function AdminDashboard() {
                       className="w-full border border-gray-300 px-4 py-2.5 rounded-xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 outline-none text-xs font-semibold bg-gray-50/30"
                       placeholder="e.g. Joy Sarkar"
                     />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-1">
+                      Designation
+                    </label>
+                    <input
+                      type="text"
+                      list="designation-list-new"
+                      value={newUserForm.designation}
+                      onChange={(e) =>
+                        setNewUserForm({
+                          ...newUserForm,
+                          designation: e.target.value,
+                        })
+                      }
+                      className="w-full border border-gray-300 px-4 py-2.5 rounded-xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 outline-none text-xs font-semibold bg-gray-50/30"
+                      placeholder="e.g. Lecturer, Assistant Professor"
+                    />
+                    <datalist id="designation-list-new">
+                      <option value="Lecturer" />
+                      <option value="Assistant Professor" />
+                      <option value="Associate Professor" />
+                      <option value="Professor" />
+                      <option value="Senior Lecturer" />
+                      <option value="Adjunct Faculty" />
+                    </datalist>
                   </div>
                   <div>
                     <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-1">
@@ -1910,7 +1954,8 @@ export default function AdminDashboard() {
                           className="hover:bg-gray-50/50 transition-colors"
                         >
                           <td className="py-3.5 px-4 font-bold text-gray-900">
-                            {u.fullName}
+                            <div>{u.fullName}</div>
+                            <div className="text-[11px] font-semibold text-emerald-700">{u.designation || 'Lecturer'}</div>
                           </td>
                           <td className="py-3.5 px-4 font-medium text-gray-600">{u.email}</td>
                           <td className="py-3.5 px-4 text-center">
@@ -2316,7 +2361,11 @@ export default function AdminDashboard() {
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        onClick={() => setCourseForm({ ...courseForm, courseType: "theory", creditHours: courseForm.courseType === "sessional" ? "3" : courseForm.creditHours })}
+                        onClick={() => {
+                          const currentCredit = courseForm.creditHours;
+                          const nextCredit = (currentCredit === "1" || currentCredit === "1.5") ? "3" : currentCredit;
+                          setCourseForm({ ...courseForm, courseType: "theory", creditHours: nextCredit });
+                        }}
                         className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold border-2 transition-all ${
                           (courseForm.courseType || "theory") === "theory"
                             ? "bg-emerald-600 text-white border-emerald-600 shadow-md"
@@ -2327,7 +2376,11 @@ export default function AdminDashboard() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setCourseForm({ ...courseForm, courseType: "sessional", creditHours: "1" })}
+                        onClick={() => {
+                          const currentCredit = courseForm.creditHours;
+                          const nextCredit = currentCredit === "3" ? "1.5" : currentCredit;
+                          setCourseForm({ ...courseForm, courseType: "sessional", creditHours: nextCredit });
+                        }}
                         className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold border-2 transition-all ${
                           courseForm.courseType === "sessional"
                             ? "bg-blue-600 text-white border-blue-600 shadow-md"
@@ -2358,11 +2411,10 @@ export default function AdminDashboard() {
                           <>
                             <option value="1">1.0 Credit</option>
                             <option value="1.5">1.5 Credits</option>
+                            <option value="2">2.0 Credits</option>
                           </>
                         ) : (
                           <>
-                            <option value="1">1.0 Credit</option>
-                            <option value="1.5">1.5 Credits</option>
                             <option value="2">2.0 Credits</option>
                             <option value="3">3.0 Credits</option>
                           </>
@@ -2517,6 +2569,20 @@ export default function AdminDashboard() {
                   </div>
 
                   <div className="flex items-center justify-end gap-2 flex-wrap">
+                    {/* Course Type Filter Dropdown */}
+                    <div className="flex items-center gap-1 bg-emerald-50/80 px-2.5 py-1.5 rounded-xl border border-emerald-200 text-emerald-950 text-xs font-bold shadow-xs">
+                      <span className="text-emerald-700 font-bold">Type:</span>
+                      <select
+                        value={courseFilterType}
+                        onChange={(e) => setCourseFilterType(e.target.value)}
+                        className="bg-transparent text-xs font-extrabold text-emerald-950 focus:outline-none cursor-pointer"
+                      >
+                        <option value="ALL">All Types</option>
+                        <option value="theory">Theory</option>
+                        <option value="sessional">Sessional</option>
+                      </select>
+                    </div>
+
                     {/* Level Filter Dropdown */}
                     <div className="flex items-center gap-1 bg-emerald-50/80 px-2.5 py-1.5 rounded-xl border border-emerald-200 text-emerald-950 text-xs font-bold shadow-xs">
                       <span className="text-emerald-700 font-bold">Level:</span>
@@ -2561,8 +2627,8 @@ export default function AdminDashboard() {
                   <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
                     {filteredCourses.length === 0 ? (
                       <div className="p-8 text-center bg-gray-50/50 rounded-2xl border border-dashed border-gray-200 space-y-2">
-                        <p className="text-gray-500 font-bold text-sm">No master courses match the selected Level / Term filter.</p>
-                        <p className="text-gray-400 text-xs">Try switching Level or Term filter to "All".</p>
+                        <p className="text-gray-500 font-bold text-sm">No master courses match the selected Type / Level / Term filter.</p>
+                        <p className="text-gray-400 text-xs">Try switching Type, Level or Term filter to "All".</p>
                       </div>
                     ) : (
                       filteredCourses.map((course) => {
@@ -2570,46 +2636,45 @@ export default function AdminDashboard() {
                         return (
                           <div
                             key={course._id}
-                            className={`p-4 rounded-xl transition-all border ${
+                            onClick={() => {
+                              setSelectedCourse(course);
+                              loadCourseDetails(course);
+                            }}
+                            className={`p-4 rounded-xl transition-all border cursor-pointer select-none ${
                               isSelected
                                 ? "bg-emerald-50/60 border-emerald-400 ring-2 ring-emerald-500/20 shadow-sm"
-                                : "bg-white border-gray-200 hover:border-gray-300 hover:shadow-xs"
+                                : "bg-white border-gray-200 hover:border-emerald-300 hover:shadow-xs"
                             }`}
                           >
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                              <div>
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="font-black text-gray-900 text-sm">{course.courseCode}</span>
-                                  {course.courseType === 'sessional' ? (
-                                    <span className="bg-blue-100 text-blue-800 text[10px] font-bold px-2 py-0.5 rounded">
-                                      🔬 Sessional
-                                    </span>
-                                  ) : (
-                                    <span className="bg-emerald-50 text-emerald-700 text[10px] font-bold px-2 py-0.5 rounded">
-                                      📖 Theory
-                                    </span>
-                                  )}
-                                  <span className="bg-gray-100 text-gray-600 text-[10px] font-bold px-2 py-0.5 rounded">
-                                    {course.department || 'CSE'}
+                            {/* Row 1: Course Code, Badges on Left, Manage COs & Map CO-PO on Right */}
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-black text-gray-900 text-base tracking-tight">{course.courseCode}</span>
+                                {course.courseType === 'sessional' ? (
+                                  <span className="bg-blue-50 text-blue-700 text-[10px] font-bold px-2 py-0.5 rounded border border-blue-200">
+                                    🔬 Sessional
                                   </span>
-                                  <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded">
-                                    {course.creditHours} Credits
+                                ) : (
+                                  <span className="bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded border border-emerald-200">
+                                    📖 Theory
                                   </span>
-                                  <span className="bg-purple-100 text-purple-800 text-[10px] font-bold px-2 py-0.5 rounded">
-                                    L-{course.level || '1'} T-{course.term || 'I'}
-                                  </span>
-                                  <span className="bg-indigo-100 text-indigo-800 text-[10px] font-bold px-2 py-0.5 rounded">
-                                    {course.numCOs || 4} COs
-                                  </span>
-                                </div>
-                                <p className="text-xs font-semibold text-gray-600 mt-1">
-                                  {course.courseName}
-                                </p>
+                                )}
+                                <span className="bg-gray-100 text-gray-600 text-[10px] font-bold px-2 py-0.5 rounded border border-gray-200">
+                                  {course.department || 'CSE'}
+                                </span>
+                                <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded">
+                                  {course.creditHours} Credits
+                                </span>
+                                <span className="bg-purple-100 text-purple-800 text-[10px] font-bold px-2 py-0.5 rounded">
+                                  L-{course.level || '1'} T-{course.term || 'I'}
+                                </span>
                               </div>
 
-                              <div className="flex items-center gap-1.5 flex-wrap">
+                              <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto">
                                 <button
-                                  onClick={() => {
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
                                     setSelectedCourse(course);
                                     loadCourseDetails(course);
                                   }}
@@ -2624,7 +2689,9 @@ export default function AdminDashboard() {
                                 </button>
 
                                 <button
-                                  onClick={() => {
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
                                     setSelectedCourse(course);
                                     loadCourseDetails(course);
                                   }}
@@ -2637,20 +2704,42 @@ export default function AdminDashboard() {
                                   <Network size={13} />
                                   Map CO-PO
                                 </button>
+                              </div>
+                            </div>
 
+                            {/* Row 2: COs count + Course Name on Left, Edit & Delete Buttons on Bottom-Right */}
+                            <div className="flex items-center justify-between gap-3 mt-2.5 pt-1.5 border-t border-gray-100/80">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="bg-indigo-100 text-indigo-800 text-[10px] font-bold px-2 py-0.5 rounded">
+                                  {course.numCOs || 4} COs
+                                </span>
+                                <p className="text-xs font-semibold text-gray-700">
+                                  {course.courseName}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
                                 <button
-                                  onClick={() => startEditCourse(course)}
-                                  className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition border border-blue-200"
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    startEditCourse(course);
+                                  }}
+                                  className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition border border-blue-200 bg-white"
                                   title="Edit Course"
                                 >
-                                  <Edit2 size={14} />
+                                  <Edit2 size={13} />
                                 </button>
                                 <button
-                                  onClick={() => handleDeleteCourse(course._id)}
-                                  className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition border border-red-200"
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteCourse(course._id);
+                                  }}
+                                  className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition border border-red-200 bg-white"
                                   title="Delete Course"
                                 >
-                                  <Trash2 size={14} />
+                                  <Trash2 size={13} />
                                 </button>
                               </div>
                             </div>
@@ -3726,7 +3815,7 @@ export default function AdminDashboard() {
                             <option value="">-- Choose an active course offering to reassign --</option>
                             {activeOfferingsForReplace.map((o) => (
                               <option key={o._id} value={o._id}>
-                                {o.course?.courseCode} — {o.course?.courseName} | Batch {o.batch?.name || 'N/A'} • Sec {o.section} | Current: {o.teacher?.fullName || "Unassigned"} ({o.semester?.semesterName || 'Session'} {o.academicYear})
+                                {o.course?.courseType === "sessional" ? "🔬 [Sessional]" : "📖 [Theory]"} {o.course?.courseCode} — {o.course?.courseName} | Batch {o.batch?.name || 'N/A'} • Sec {o.section} | Current: {o.teacher?.fullName || "Unassigned"} ({o.semester?.semesterName || 'Session'} {o.academicYear})
                               </option>
                             ))}
                           </select>
@@ -3879,19 +3968,41 @@ export default function AdminDashboard() {
                 /* ============================================================ */
                 <form
                   onSubmit={handleCreateOffering}
-                  className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+                  className="space-y-4"
                 >
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5 flex-wrap gap-1">
-                      <label className="block text-xs font-bold uppercase tracking-wider text-gray-700">
-                        Master Course <span className="text-red-500">*</span>
-                      </label>
-                      <div className="flex items-center gap-1.5">
+                  {/* Master Course Quick Filter Toolbar */}
+                  <div className="bg-gradient-to-r from-slate-50 to-orange-50/40 p-3 rounded-xl border border-gray-200/90 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+                    <div className="flex items-center gap-2">
+                      <div className="w-6 h-6 rounded-lg bg-orange-100 text-orange-700 flex items-center justify-center shrink-0">
+                        <Filter size={12} />
+                      </div>
+                      <span className="text-xs font-bold text-gray-800">
+                        Filter Master Courses:
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {/* Course Type Filter */}
+                      <div className="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-lg border border-gray-200 text-xs font-bold shadow-2xs">
+                        <span className="text-gray-500 text-[11px]">Type:</span>
+                        <select
+                          value={offeringCourseTypeFilter}
+                          onChange={(e) => setOfferingCourseTypeFilter(e.target.value)}
+                          className="bg-transparent text-xs font-extrabold text-blue-900 focus:outline-none cursor-pointer"
+                        >
+                          <option value="ALL">All Types</option>
+                          <option value="theory">📖 Theory</option>
+                          <option value="sessional">🔬 Sessional</option>
+                        </select>
+                      </div>
+
+                      {/* Level Filter */}
+                      <div className="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-lg border border-gray-200 text-xs font-bold shadow-2xs">
+                        <span className="text-gray-500 text-[11px]">Level:</span>
                         <select
                           value={offeringCourseLevelFilter}
                           onChange={(e) => setOfferingCourseLevelFilter(e.target.value)}
-                          className="text-[11px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200 rounded-lg px-2 py-0.5 outline-none cursor-pointer"
-                          title="Filter courses by Level"
+                          className="bg-transparent text-xs font-extrabold text-emerald-950 focus:outline-none cursor-pointer"
                         >
                           <option value="ALL">All Levels</option>
                           <option value="1">Level 1</option>
@@ -3899,193 +4010,246 @@ export default function AdminDashboard() {
                           <option value="3">Level 3</option>
                           <option value="4">Level 4</option>
                         </select>
+                      </div>
+
+                      {/* Term Filter */}
+                      <div className="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-lg border border-gray-200 text-xs font-bold shadow-2xs">
+                        <span className="text-gray-500 text-[11px]">Term:</span>
                         <select
                           value={offeringCourseTermFilter}
                           onChange={(e) => setOfferingCourseTermFilter(e.target.value)}
-                          className="text-[11px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200 rounded-lg px-2 py-0.5 outline-none cursor-pointer"
-                          title="Filter courses by Term"
+                          className="bg-transparent text-xs font-extrabold text-emerald-950 focus:outline-none cursor-pointer"
                         >
                           <option value="ALL">All Terms</option>
                           <option value="I">Term I</option>
                           <option value="II">Term II</option>
                         </select>
                       </div>
+
+                      <span className="text-[11px] font-bold text-gray-600 bg-white px-2.5 py-1.5 rounded-lg border border-gray-200 shadow-2xs">
+                        {selectableMasterCourses.length} Courses available
+                      </span>
                     </div>
-                    <select
-                      value={offeringForm.courseId}
-                      onChange={(e) =>
-                        setOfferingForm({
-                          ...offeringForm,
-                          courseId: e.target.value,
-                          section: "", // reset section to prevent assigning an offered section
-                        })
-                      }
-                      className="w-full border border-gray-300 px-4 py-2.5 rounded-xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-600 outline-none text-xs font-semibold bg-gray-50/30"
-                    >
-                      <option value="">
-                        Select course ({selectableMasterCourses.length} available)
-                      </option>
-                      {selectableMasterCourses.map((course) => (
-                        <option key={course._id} value={course._id}>
-                          {course.courseCode} — {course.courseName} (L-{course.level || 1} T-{course.term || "I"})
-                        </option>
-                      ))}
-                      {offeringForm.courseId && !selectableMasterCourses.some((c) => String(c._id) === String(offeringForm.courseId)) && (
-                        (() => {
-                          const currentSelected = courses.find((c) => String(c._id) === String(offeringForm.courseId));
-                          return currentSelected ? (
-                            <option key={currentSelected._id} value={currentSelected._id}>
-                              {currentSelected.courseCode} — {currentSelected.courseName} (L-{currentSelected.level || 1} T-{currentSelected.term || "I"})
-                            </option>
-                          ) : null;
-                        })()
-                      )}
-                    </select>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-1">
-                      Batch
-                    </label>
-                    <select
-                      value={offeringForm.batchId}
-                      onChange={(e) => handleBatchChangeInOffering(e.target.value)}
-                      className="w-full border border-gray-300 px-4 py-2.5 rounded-xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-600 outline-none text-xs font-semibold bg-gray-50/30"
-                    >
-                      <option value="">Select batch</option>
-                      {batches.map((batch) => (
-                        <option key={batch._id} value={batch._id}>
-                          {batch.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-bold uppercase tracking-wider text-gray-600">
-                        Assigned Instructor
+                  {/* Form Grid: 2 Rows x 3 Columns */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {/* Row 1, Col 1: Master Course */}
+                    <div>
+                      <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
+                        Master Course <span className="text-red-500">*</span>
                       </label>
-                      {editingOfferingId && (
-                        <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                          🔒 Locked in Edit
-                        </span>
-                      )}
-                    </div>
-                    {editingOfferingId ? (
-                      <div className="space-y-1.5">
-                        <div className="w-full border border-gray-200 px-3.5 py-2 rounded-xl text-xs font-bold text-gray-700 bg-gray-100 flex items-center justify-between cursor-not-allowed select-none">
-                          <span className="flex items-center gap-1.5 truncate text-[11px]">
-                            <User size={13} className="text-gray-500 shrink-0" />
-                            {users.find((u) => String(u.id || u._id) === String(offeringForm.teacherId))?.fullName || "Assigned Teacher"}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const targetId = editingOfferingId;
-                              setEditingOfferingId(null);
-                              setOfferingMode("replace");
-                              setReplaceOfferingForm({
-                                offeringId: targetId,
-                                newTeacherId: "",
-                                reason: "",
-                              });
-                            }}
-                            className="ml-2 px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[10px] font-extrabold transition shrink-0 cursor-pointer flex items-center gap-1 shadow-2xs"
-                            title="Switch to Replace Instructor mode"
-                          >
-                            <ArrowLeftRight size={11} />
-                            Replace
-                          </button>
-                        </div>
-                        <p className="text-[10px] text-gray-400 font-medium leading-tight">
-                          Instructor cannot be changed during Edit. Use <strong className="text-amber-700">Replace Instructor</strong> to safely transfer ownership.
-                        </p>
-                      </div>
-                    ) : (
                       <select
-                        value={offeringForm.teacherId}
+                        value={offeringForm.courseId}
                         onChange={(e) =>
                           setOfferingForm({
                             ...offeringForm,
-                            teacherId: e.target.value,
+                            courseId: e.target.value,
+                            section: "", // reset section to prevent assigning an offered section
                           })
                         }
-                        className="w-full border border-gray-300 px-4 py-2.5 rounded-xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-600 outline-none text-xs font-semibold bg-gray-50/30"
+                        className="w-full border border-gray-300 px-4 py-2.5 rounded-xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-600 outline-none text-xs font-semibold bg-white shadow-2xs transition-all"
+                        required
                       >
-                        <option value="">Select teacher</option>
-                        {users
-                          .filter((u) => u.role !== "admin")
-                          .map((user) => (
-                            <option key={user.id || user._id || user.email} value={user.id || user._id}>
-                              {user.fullName} ({user.email})
+                        <option value="">
+                          Select course ({selectableMasterCourses.length} available)
+                        </option>
+                        {offeringCourseTypeFilter === "ALL" ? (
+                          <>
+                            {selectableMasterCourses.some((c) => (c.courseType || "theory") === "theory") && (
+                              <optgroup label="📖 Theory Courses">
+                                {selectableMasterCourses
+                                  .filter((c) => (c.courseType || "theory") === "theory")
+                                  .map((course) => (
+                                    <option key={course._id} value={course._id}>
+                                      📖 {course.courseCode} — {course.courseName} ({course.creditHours || 3} Cr, L-{course.level || 1} T-{course.term || "I"})
+                                    </option>
+                                  ))}
+                              </optgroup>
+                            )}
+                            {selectableMasterCourses.some((c) => c.courseType === "sessional") && (
+                              <optgroup label="🔬 Sessional Courses">
+                                {selectableMasterCourses
+                                  .filter((c) => c.courseType === "sessional")
+                                  .map((course) => (
+                                    <option key={course._id} value={course._id}>
+                                      🔬 {course.courseCode} — {course.courseName} ({course.creditHours || 1.5} Cr, L-{course.level || 1} T-{course.term || "I"})
+                                    </option>
+                                  ))}
+                              </optgroup>
+                            )}
+                          </>
+                        ) : (
+                          selectableMasterCourses.map((course) => (
+                            <option key={course._id} value={course._id}>
+                              {course.courseType === "sessional" ? "🔬" : "📖"} {course.courseCode} — {course.courseName} ({course.creditHours} Cr, L-{course.level || 1} T-{course.term || "I"})
                             </option>
-                          ))}
+                          ))
+                        )}
+                        {offeringForm.courseId && !selectableMasterCourses.some((c) => String(c._id) === String(offeringForm.courseId)) && (
+                          (() => {
+                            const currentSelected = courses.find((c) => String(c._id) === String(offeringForm.courseId));
+                            return currentSelected ? (
+                              <option key={currentSelected._id} value={currentSelected._id}>
+                                {currentSelected.courseType === "sessional" ? "🔬" : "📖"} {currentSelected.courseCode} — {currentSelected.courseName} (L-{currentSelected.level || 1} T-{currentSelected.term || "I"})
+                              </option>
+                            ) : null;
+                          })()
+                        )}
                       </select>
-                    )}
-                  </div>
+                    </div>
 
-                  <div>
-                    <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-1">
-                      Academic Session
-                    </label>
-                    <input
-                      type="text"
-                      value={
-                        (() => {
-                          const ses = sessions.find((s) => s._id === offeringForm.semesterId) || sessions.find((s) => s.status === "active");
-                          return ses ? `${ses.semesterName} (${ses.academicYear})` : "No active session";
-                        })()
-                      }
-                      readOnly
-                      placeholder="Auto-assigned active session"
-                      className="w-full border border-gray-200 px-4 py-2.5 rounded-xl text-xs font-bold text-gray-700 bg-gray-100 cursor-not-allowed select-none outline-none"
-                    />
-                    {sessions.filter((s) => s.status === "active").length === 0 && (
-                      <p className="text-[11px] text-amber-700 mt-1 font-semibold">
-                        ⚠️ No active session found. Please activate a session in the Sessions tab.
-                      </p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-1">
-                      Section
-                    </label>
-                    <select
-                      value={offeringForm.section}
-                      onChange={(e) =>
-                        setOfferingForm({
-                          ...offeringForm,
-                          section: e.target.value,
-                        })
-                      }
-                      className="w-full border border-gray-300 px-4 py-2.5 rounded-xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-600 outline-none text-xs font-semibold bg-white"
-                      required
-                    >
-                      <option value="">Select section</option>
-                      {offeringSections.map((sec) => {
-                        const offered = isSectionAlreadyOffered(sec.sectionName);
-                        return (
-                          <option key={sec._id} value={sec.sectionName} disabled={offered}>
-                            Section {sec.sectionName} {offered ? "(Already Offered)" : ""}
+                    {/* Row 1, Col 2: Batch */}
+                    <div>
+                      <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
+                        Batch <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        value={offeringForm.batchId}
+                        onChange={(e) => handleBatchChangeInOffering(e.target.value)}
+                        className="w-full border border-gray-300 px-4 py-2.5 rounded-xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-600 outline-none text-xs font-semibold bg-white shadow-2xs transition-all"
+                        required
+                      >
+                        <option value="">Select batch</option>
+                        {batches.map((batch) => (
+                          <option key={batch._id} value={batch._id}>
+                            {batch.name}
                           </option>
-                        );
-                      })}
-                    </select>
-                  </div>
+                        ))}
+                      </select>
+                    </div>
 
-                  <div>
-                    <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-1">
-                      Academic Year
-                    </label>
-                    <input
-                      type="text"
-                      value={offeringForm.academicYear || ''}
-                      readOnly
-                      placeholder="Auto-assigned from session"
-                      className="w-full border border-gray-200 px-4 py-2.5 rounded-xl text-xs font-bold text-gray-700 bg-gray-100 cursor-not-allowed select-none outline-none"
-                    />
+                    {/* Row 1, Col 3: Section */}
+                    <div>
+                      <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
+                        Section <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        value={offeringForm.section}
+                        onChange={(e) =>
+                          setOfferingForm({
+                            ...offeringForm,
+                            section: e.target.value,
+                          })
+                        }
+                        className="w-full border border-gray-300 px-4 py-2.5 rounded-xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-600 outline-none text-xs font-semibold bg-white shadow-2xs transition-all"
+                        required
+                      >
+                        <option value="">Select section</option>
+                        {offeringSections.map((sec) => {
+                          const offered = isSectionAlreadyOffered(sec.sectionName);
+                          return (
+                            <option key={sec._id} value={sec.sectionName} disabled={offered}>
+                              Section {sec.sectionName} {offered ? "(Already Offered)" : ""}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+
+                    {/* Row 2, Col 1: Assigned Instructor */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="block text-xs font-bold uppercase tracking-wider text-gray-700">
+                          Assigned Instructor <span className="text-red-500">*</span>
+                        </label>
+                        {editingOfferingId && (
+                          <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                            🔒 Locked in Edit
+                          </span>
+                        )}
+                      </div>
+                      {editingOfferingId ? (
+                        <div className="space-y-1.5">
+                          <div className="w-full border border-gray-200 px-3.5 py-2 rounded-xl text-xs font-bold text-gray-700 bg-gray-100 flex items-center justify-between cursor-not-allowed select-none shadow-2xs">
+                            <span className="flex items-center gap-1.5 truncate text-[11px]">
+                              <User size={13} className="text-gray-500 shrink-0" />
+                              {users.find((u) => String(u.id || u._id) === String(offeringForm.teacherId))?.fullName || "Assigned Teacher"}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const targetId = editingOfferingId;
+                                setEditingOfferingId(null);
+                                setOfferingMode("replace");
+                                setReplaceOfferingForm({
+                                  offeringId: targetId,
+                                  newTeacherId: "",
+                                  reason: "",
+                                });
+                              }}
+                              className="ml-2 px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[10px] font-extrabold transition shrink-0 cursor-pointer flex items-center gap-1 shadow-2xs"
+                              title="Switch to Replace Instructor mode"
+                            >
+                              <ArrowLeftRight size={11} />
+                              Replace
+                            </button>
+                          </div>
+                          <p className="text-[10px] text-gray-400 font-medium leading-tight">
+                            Instructor cannot be changed during Edit. Use <strong className="text-amber-700">Replace Instructor</strong> to safely transfer ownership.
+                          </p>
+                        </div>
+                      ) : (
+                        <select
+                          value={offeringForm.teacherId}
+                          onChange={(e) =>
+                            setOfferingForm({
+                              ...offeringForm,
+                              teacherId: e.target.value,
+                            })
+                          }
+                          className="w-full border border-gray-300 px-4 py-2.5 rounded-xl focus:ring-2 focus:ring-orange-500/20 focus:border-orange-600 outline-none text-xs font-semibold bg-white shadow-2xs transition-all"
+                          required
+                        >
+                          <option value="">Select teacher</option>
+                          {users
+                            .filter((u) => u.role !== "admin")
+                            .map((user) => (
+                              <option key={user.id || user._id || user.email} value={user.id || user._id}>
+                                {user.fullName} ({user.email})
+                              </option>
+                            ))}
+                        </select>
+                      )}
+                    </div>
+
+                    {/* Row 2, Col 2: Academic Session */}
+                    <div>
+                      <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
+                        Academic Session
+                      </label>
+                      <input
+                        type="text"
+                        value={
+                          (() => {
+                            const ses = sessions.find((s) => s._id === offeringForm.semesterId) || sessions.find((s) => s.status === "active");
+                            return ses ? `${ses.semesterName} (${ses.academicYear})` : "No active session";
+                          })()
+                        }
+                        readOnly
+                        placeholder="Auto-assigned active session"
+                        className="w-full border border-gray-200 px-4 py-2.5 rounded-xl text-xs font-bold text-gray-700 bg-gray-50/80 cursor-not-allowed select-none outline-none shadow-2xs"
+                      />
+                      {sessions.filter((s) => s.status === "active").length === 0 && (
+                        <p className="text-[11px] text-amber-700 mt-1 font-semibold">
+                          ⚠️ No active session found. Please activate a session in the Sessions tab.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Row 2, Col 3: Academic Year */}
+                    <div>
+                      <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
+                        Academic Year
+                      </label>
+                      <input
+                        type="text"
+                        value={offeringForm.academicYear || ''}
+                        readOnly
+                        placeholder="Auto-assigned from session"
+                        className="w-full border border-gray-200 px-4 py-2.5 rounded-xl text-xs font-bold text-gray-700 bg-gray-50/80 cursor-not-allowed select-none outline-none shadow-2xs"
+                      />
+                    </div>
                   </div>
 
                   {/* Smart Detection Banner: When selected offering already exists */}
@@ -4122,35 +4286,42 @@ export default function AdminDashboard() {
                     );
                   })()}
 
-                  <div className="md:col-span-2 lg:col-span-3 flex gap-3 pt-2">
-                    <button
-                      type="submit"
-                      className="flex-1 bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 text-white py-3 rounded-xl font-bold text-xs shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      {editingOfferingId ? <Save size={15} /> : <Plus size={15} />}
-                      {editingOfferingId ? "Update Course Offering" : "Save Course Offering"}
-                    </button>
-                    {editingOfferingId && (
+                  <div className="flex items-center justify-between pt-3 border-t border-gray-150 flex-wrap gap-3">
+                    <div className="flex items-center gap-2 text-xs text-gray-500 font-medium">
+                      <span className="h-2 w-2 rounded-full bg-emerald-500 inline-block"></span>
+                      <span>Target session auto-synced with active semester</span>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      {editingOfferingId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const activeSes = sessions.find((s) => s.status === "active");
+                            setEditingOfferingId(null);
+                            setOfferingForm({
+                              courseId: "",
+                              batchId: "",
+                              teacherId: "",
+                              semesterId: activeSes ? activeSes._id : "",
+                              section: "",
+                              academicYear: activeSes ? String(activeSes.academicYear) : new Date().getFullYear(),
+                            });
+                            setOfferingSections([]);
+                          }}
+                          className="px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl font-bold text-xs transition cursor-pointer shadow-2xs"
+                        >
+                          Cancel
+                        </button>
+                      )}
                       <button
-                        type="button"
-                        onClick={() => {
-                          const activeSes = sessions.find((s) => s.status === "active");
-                          setEditingOfferingId(null);
-                          setOfferingForm({
-                            courseId: "",
-                            batchId: "",
-                            teacherId: "",
-                            semesterId: activeSes ? activeSes._id : "",
-                            section: "",
-                            academicYear: activeSes ? String(activeSes.academicYear) : new Date().getFullYear(),
-                          });
-                          setOfferingSections([]);
-                        }}
-                        className="px-6 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-xl font-bold text-xs transition cursor-pointer"
+                        type="submit"
+                        className="px-8 py-2.5 bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 text-white rounded-xl font-extrabold text-xs shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer"
                       >
-                        Cancel
+                        {editingOfferingId ? <Save size={15} /> : <Plus size={15} />}
+                        {editingOfferingId ? "Update Course Offering" : "Save Course Offering"}
                       </button>
-                    )}
+                    </div>
                   </div>
                 </form>
               )}
@@ -4197,6 +4368,7 @@ export default function AdminDashboard() {
                           setOfferingFilterSemester(e.target.value);
                           setOfferingFilterSemesterName('ALL');
                           setOfferingFilterYear('ALL');
+                          setOfferingFilterCourseType('ALL');
                           setOfferingFilterLevel('ALL');
                           setOfferingFilterCourseTerm('ALL');
                         }}
@@ -4241,7 +4413,20 @@ export default function AdminDashboard() {
                       </>
                     )}
 
-                    {/* Sub-Filters: Level & Term Dropdowns (Available for Current, Completed, and All Semesters) */}
+                    {/* Sub-Filters: Type, Level & Term Dropdowns (Available for Current, Completed, and All Semesters) */}
+                    <div className="flex items-center gap-1.5 bg-emerald-50/80 px-2.5 py-1.5 rounded-xl border border-emerald-200 text-emerald-950 text-xs font-bold shadow-xs">
+                      <span className="text-emerald-700 font-bold">Type:</span>
+                      <select
+                        value={offeringFilterCourseType}
+                        onChange={(e) => setOfferingFilterCourseType(e.target.value)}
+                        className="bg-transparent text-xs font-bold text-emerald-950 focus:outline-none cursor-pointer"
+                      >
+                        <option value="ALL">All Types</option>
+                        <option value="theory">Theory</option>
+                        <option value="sessional">Sessional</option>
+                      </select>
+                    </div>
+
                     <div className="flex items-center gap-1.5 bg-emerald-50/80 px-2.5 py-1.5 rounded-xl border border-emerald-200 text-emerald-950 text-xs font-bold shadow-xs">
                       <span className="text-emerald-700 font-bold">Level:</span>
                       <select
@@ -4300,6 +4485,15 @@ export default function AdminDashboard() {
                             <span className="font-extrabold text-gray-900 text-sm">
                               {offering.course?.courseCode}
                             </span>
+                            {offering.course?.courseType === 'sessional' ? (
+                              <span className="bg-blue-50 text-blue-700 text-[10px] font-bold px-2 py-0.5 rounded border border-blue-200">
+                                🔬 Sessional
+                              </span>
+                            ) : (
+                              <span className="bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded border border-emerald-200">
+                                📖 Theory
+                              </span>
+                            )}
                             <span className="text-xs font-semibold text-gray-700">
                               — {offering.course?.courseName}
                             </span>
@@ -5057,6 +5251,33 @@ export default function AdminDashboard() {
                   placeholder="e.g. Joy Sarkar"
                   required
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-1">
+                  Designation
+                </label>
+                <input
+                  type="text"
+                  list="designation-list-edit"
+                  value={editTeacherForm.designation}
+                  onChange={(e) =>
+                    setEditTeacherForm({
+                      ...editTeacherForm,
+                      designation: e.target.value,
+                    })
+                  }
+                  className="w-full border border-gray-300 px-4 py-2.5 rounded-xl focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 outline-none text-xs font-semibold bg-gray-50/30"
+                  placeholder="e.g. Lecturer, Assistant Professor"
+                />
+                <datalist id="designation-list-edit">
+                  <option value="Lecturer" />
+                  <option value="Assistant Professor" />
+                  <option value="Associate Professor" />
+                  <option value="Professor" />
+                  <option value="Senior Lecturer" />
+                  <option value="Adjunct Faculty" />
+                </datalist>
               </div>
 
               <div>

@@ -98,6 +98,7 @@ router.post("/signup", async (req, res) => {
       fullName: fullName.trim(),
       email: normalizedEmail,
       hashedPassword,
+      designation: req.body.designation ? req.body.designation.trim() : "Lecturer",
     });
 
     const token = signAuthToken({ userId: createdUser._id.toString() });
@@ -110,6 +111,7 @@ router.post("/signup", async (req, res) => {
         id: createdUser._id,
         fullName: createdUser.fullName,
         email: createdUser.email,
+        designation: createdUser.designation || "Lecturer",
         createdAt: createdUser.createdAt,
       },
     });
@@ -173,6 +175,7 @@ router.post("/login", async (req, res) => {
         fullName: user.fullName,
         email: user.email,
         role: user.role,
+        designation: user.designation || "Lecturer",
         isLoggedIn: user.isLoggedIn,
         lastLoginAt: user.lastLoginAt,
         createdAt: user.createdAt,
@@ -229,6 +232,7 @@ router.get("/me", requireAuth, (req, res) => {
       fullName: req.user.fullName,
       email: req.user.email,
       role: req.user.role || "user",
+      designation: req.user.designation || "Lecturer",
       isLoggedIn: req.user.isLoggedIn || false,
       lastLoginAt: req.user.lastLoginAt || null,
       lastActiveAt: req.user.lastActiveAt || null,
@@ -284,7 +288,7 @@ router.get("/admin/users", async (req, res) => {
   if (!requireAdminRequest(req, res)) return;
   try {
     const users = await User.find({})
-      .select("_id fullName email role isLoggedIn lastLoginAt lastActiveAt createdAt")
+      .select("_id fullName email role designation isLoggedIn lastLoginAt lastActiveAt createdAt")
       .sort({ createdAt: -1 });
 
     const ONLINE_THRESHOLD_MS = 30 * 1000;
@@ -303,6 +307,7 @@ router.get("/admin/users", async (req, res) => {
         fullName: item.fullName,
         email: item.email,
         role: item.role || "user",
+        designation: item.designation || "Lecturer",
         isLoggedIn: isActuallyOnline,
         lastLoginAt: item.lastLoginAt || null,
         lastActiveAt: item.lastActiveAt || item.lastLoginAt || null,
@@ -324,7 +329,7 @@ router.post("/admin/users", async (req, res) => {
   if (!requireAdminRequest(req, res)) return;
   
   try {
-    const { fullName = "", email = "", password = "" } = req.body || {};
+    const { fullName = "", email = "", password = "", designation = "Lecturer" } = req.body || {};
     
     if (!fullName.trim()) {
       return res.status(400).json({ message: "Full name is required." });
@@ -353,6 +358,7 @@ router.post("/admin/users", async (req, res) => {
       fullName: fullName.trim(),
       email: normalizedEmail,
       hashedPassword,
+      designation: designation ? designation.trim() : "Lecturer",
     });
     
     return res.status(201).json({
@@ -361,6 +367,7 @@ router.post("/admin/users", async (req, res) => {
         id: createdUser._id,
         fullName: createdUser.fullName,
         email: createdUser.email,
+        designation: createdUser.designation || "Lecturer",
         createdAt: createdUser.createdAt,
       },
     });
@@ -396,7 +403,7 @@ router.put("/admin/users/:id", async (req, res) => {
   if (!requireAdminRequest(req, res)) return;
   try {
     const userId = req.params.id;
-    const { fullName = "", email = "" } = req.body || {};
+    const { fullName = "", email = "", designation = "" } = req.body || {};
 
     if (!fullName.trim()) {
       return res.status(400).json({ message: "Full name is required." });
@@ -427,6 +434,9 @@ router.put("/admin/users/:id", async (req, res) => {
 
     targetUser.fullName = fullName.trim();
     targetUser.email = normalizedEmail;
+    if (designation !== undefined && designation !== null) {
+      targetUser.designation = designation.trim() || targetUser.designation || "Lecturer";
+    }
     await targetUser.save();
 
     // Consistently update COPORequest records for this teacher
@@ -447,6 +457,7 @@ router.put("/admin/users/:id", async (req, res) => {
         fullName: targetUser.fullName,
         email: targetUser.email,
         role: targetUser.role || "user",
+        designation: targetUser.designation || "Lecturer",
       },
     });
   } catch (error) {

@@ -1669,7 +1669,7 @@ const ComprehensiveReports = ({
           </tr>
           <tr>
             <td class="label">Course Instructor</td>
-            <td>${courseInfo.teacherName || 'N/A'} (${courseInfo.teacherEmail || 'N/A'})</td>
+            <td>${courseInfo.teacherName || 'N/A'}${courseInfo.teacherDesignation ? `, ${courseInfo.teacherDesignation}` : ''} (${courseInfo.teacherEmail || 'N/A'})</td>
           </tr>
           <tr>
             <td class="label">Student Name</td>
@@ -2031,7 +2031,7 @@ const ComprehensiveReports = ({
           </tr>
           <tr>
             <td class="label">Course Instructor</td>
-            <td>${courseInfo.teacherName || 'N/A'} (${courseInfo.teacherEmail || 'N/A'})</td>
+            <td>${courseInfo.teacherName || 'N/A'}${courseInfo.teacherDesignation ? `, ${courseInfo.teacherDesignation}` : ''} (${courseInfo.teacherEmail || 'N/A'})</td>
           </tr>
           <tr>
             <td class="label">Total Enrollment</td>
@@ -2065,7 +2065,7 @@ const ComprehensiveReports = ({
         </tr>
         <tr>
           <td class="font-bold" style="background-color: #f7fafc;">Instructor Name</td>
-          <td>${courseInfo.teacherName || 'N/A'}</td>
+          <td>${courseInfo.teacherName || 'N/A'}${courseInfo.teacherDesignation ? `, ${courseInfo.teacherDesignation}` : ''}</td>
         </tr>
       </table>
 
@@ -3460,7 +3460,7 @@ const ComprehensiveReports = ({
                           </div>
                           <div className="flex justify-between py-1 border-b border-gray-100">
                             <span className="font-bold text-gray-400">Instructor</span>
-                            <span className="font-extrabold text-gray-800">{courseInfo.teacherName || 'N/A'}</span>
+                            <span className="font-extrabold text-gray-800">{courseInfo.teacherName || 'N/A'}{courseInfo.teacherDesignation ? `, ${courseInfo.teacherDesignation}` : ''}</span>
                           </div>
                           <div className="flex justify-between py-1 border-b border-gray-100">
                             <span className="font-bold text-gray-400">Academic Session</span>

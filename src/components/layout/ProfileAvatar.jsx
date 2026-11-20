@@ -63,6 +63,9 @@ export default function ProfileAvatar() {
             <h3 className="profile-dropdown-name">
               {user?.fullName || 'User'}
             </h3>
+            <p className="profile-dropdown-designation">
+              {user?.designation || 'Lecturer'}
+            </p>
             <p className="profile-dropdown-email">
               {user?.email || 'N/A'}
             </p>

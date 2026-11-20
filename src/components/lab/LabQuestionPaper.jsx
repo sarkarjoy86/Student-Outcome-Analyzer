@@ -38,16 +38,18 @@ export default function LabQuestionPaper({ offering, componentKey, evalNum, isVi
     setLoading(true); setError('')
     try {
       const res = await apiService.getLabQuestionPaper(offering._id, componentKey, evalNum)
+      const defaultDur = componentKey === 'quiz' ? '20 Minutes' : componentKey === 'labFinal' ? '3 Hours' : (componentKey === 'midTerm' || componentKey === 'midQuiz') ? '1 Hour 30 Minutes' : ''
       if (res.qp) {
-        setMeta(res.qp.meta || { title: '', duration: '', totalMarks: '', date: '' })
+        setMeta(res.qp.meta || { title: '', duration: defaultDur, totalMarks: '', date: '' })
         setQuestions(res.qp.questions || [])
       } else {
-        setMeta({ title: '', duration: '', totalMarks: '', date: '' })
+        setMeta({ title: '', duration: defaultDur, totalMarks: '', date: '' })
         setQuestions([])
       }
     } catch (err) {
       // 404 means no QP yet — that's fine
-      setMeta({ title: '', duration: '', totalMarks: '', date: '' })
+      const defaultDur = componentKey === 'quiz' ? '20 Minutes' : componentKey === 'labFinal' ? '3 Hours' : (componentKey === 'midTerm' || componentKey === 'midQuiz') ? '1 Hour 30 Minutes' : ''
+      setMeta({ title: '', duration: defaultDur, totalMarks: '', date: '' })
       setQuestions([])
     } finally { setLoading(false) }
   }

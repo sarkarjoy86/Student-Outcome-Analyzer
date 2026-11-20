@@ -2694,7 +2694,13 @@ export default function QuestionPaperEditor({ assessment, offering, onBack }) {
   const [restoredPaperDraftInfo, setRestoredPaperDraftInfo] = useState(null)
   const [showParagraphMarks, setShowParagraphMarks] = useState(false)
 
-  const [examDuration, setExamDuration] = useState(assessment.examDuration || '')
+  const [examDuration, setExamDuration] = useState(() => {
+    if (assessment.examDuration) return assessment.examDuration
+    if (isQuiz) return '20 Minutes'
+    if (isLabFinal) return '3 Hours'
+    if (isLabMid || isMidTerm) return '1 Hour 30 Minutes'
+    return ''
+  })
   const [deadline, setDeadline] = useState(() => {
     if (assessment.deadline) {
       const d = new Date(assessment.deadline)
@@ -2714,7 +2720,8 @@ export default function QuestionPaperEditor({ assessment, offering, onBack }) {
     if (!str) {
       if (isTermFinal) return { hours: 3, minutes: 0 }
       if (isMidTerm) return { hours: 1, minutes: 30 }
-      return { hours: 0, minutes: 30 }
+      if (isQuiz) return { hours: 0, minutes: 20 }
+      return { hours: 0, minutes: 20 }
     }
     const s = String(str).toLowerCase().trim()
 
@@ -2756,13 +2763,13 @@ export default function QuestionPaperEditor({ assessment, offering, onBack }) {
     }
 
     return { hours: Math.max(0, h), minutes: Math.max(0, m) }
-  }, [isTermFinal, isMidTerm])
+  }, [isTermFinal, isMidTerm, isQuiz])
 
   const formatExamDuration = useCallback((h, m) => {
     const hours = parseInt(h, 10) || 0
     const minutes = parseInt(m, 10) || 0
 
-    if (hours === 0 && minutes === 0) return '30 Minutes'
+    if (hours === 0 && minutes === 0) return isQuiz ? '20 Minutes' : '30 Minutes'
     if (hours > 0 && minutes === 0) {
       return `${hours} ${hours === 1 ? 'Hour' : 'Hours'}`
     }
@@ -2770,7 +2777,7 @@ export default function QuestionPaperEditor({ assessment, offering, onBack }) {
       return `${minutes} Minutes`
     }
     return `${hours} ${hours === 1 ? 'Hour' : 'Hours'} ${minutes} Minutes`
-  }, [])
+  }, [isQuiz])
 
   const handleUpdateExamDuration = useCallback((newHours, newMinutes) => {
     const formatted = formatExamDuration(newHours, newMinutes)
@@ -2865,7 +2872,7 @@ export default function QuestionPaperEditor({ assessment, offering, onBack }) {
     const detectedTotalMarks = detected.reduce((acc, q) => acc + (q.marks || 0), 0)
 
     const resolvedTotalMarks = headerCustom.fullMarks || assessment?.totalMarks || assessment?.maxMarks || assessment?.marks || (detectedTotalMarks > 0 ? detectedTotalMarks : parsedMeta.totalMarks) || defaultExamMarks
-    const resolvedDuration = headerCustom.duration || examDuration || parsedMeta.duration || (isCT ? '20 Minutes' : isMidTerm ? '1 Hour 30 Minutes' : '3 Hours')
+    const resolvedDuration = headerCustom.duration || examDuration || parsedMeta.duration || (isQuiz ? '20 Minutes' : isCT ? '20 Minutes' : isMidTerm ? '1 Hour 30 Minutes' : '3 Hours')
     const resolvedAssessmentName = assessment?.name || headerCustom.examTitle || parsedMeta.assessmentName || (isCT ? 'CT-1' : isMidTerm ? 'Midterm Examination' : 'Term Final Examination')
     const resolvedCreditHours = headerCustom.creditHours || offering?.course?.creditHour || offering?.course?.creditHours || offering?.course?.credits || parsedMeta.creditHour || (isTwoCredit ? '2' : '3')
     const resolvedSemester = offering?.semester?.semesterName || offering?.semester?.name || offering?.semesterName || 'Spring 2026'
@@ -7732,7 +7739,7 @@ Equation description: "${aiEquationPrompt}"`
       }
 
       const currentAssessment = res.assessment || assessment
-      setExamDuration(currentAssessment.examDuration || '')
+      setExamDuration(currentAssessment.examDuration || (isQuiz ? '20 Minutes' : isLabFinal ? '3 Hours' : isLabMid ? '1 Hour 30 Minutes' : ''))
       if (currentAssessment.deadline) {
         const d = new Date(currentAssessment.deadline)
         if (!isNaN(d.getTime())) {
@@ -8056,7 +8063,7 @@ Equation description: "${aiEquationPrompt}"`
     const isTermFinal = isLabFinal || aType === 'final' || aType === 'termFinal' || (aName && aName.toLowerCase().includes('final'))
     const isOfficialExam = isLabFinal || isLabMid || isQuiz || isMidTerm || isTermFinal
 
-    const defaultDuration = isQuiz ? '30 Minutes' : isLabFinal ? '3 Hours' : isLabMid ? '1 hour 30 Minutes' : (isMidTerm ? '1 hour 30 Minutes' : '3 Hours')
+    const defaultDuration = isQuiz ? '20 Minutes' : isLabFinal ? '3 Hours' : isLabMid ? '1 Hour 30 Minutes' : (isMidTerm ? '1 Hour 30 Minutes' : '3 Hours')
     const duration = headerCustom.duration || examDuration || defaultDuration
     const defaultFullMarks = isQuiz ? 20 : isLabFinal ? 30 : isLabMid ? 20 : 60
     const fullMarks = headerCustom.fullMarks || assessment.maxMarks || defaultFullMarks

@@ -30,6 +30,12 @@ import {
  *    - Esc key exits fullscreen.
  */
 export default function LabCPEEntry({ offering, students = [], componentKey = 'cpe', componentLabel = 'CPE', onMarksSaved }) {
+  const isIDP = Boolean(
+    (offering?.course?.courseCode || '').replace(/\s+/g, '').toUpperCase() === 'CSE301' ||
+    (offering?.course?.courseName || '').toLowerCase().includes('integrated design project') ||
+    (offering?.course?.courseTitle || '').toLowerCase().includes('integrated design project')
+  )
+
   const [config, setConfig]                 = useState(null)
   const [evalCOs, setEvalCOs]               = useState([])
   const [marks, setMarks]                   = useState({})
@@ -43,10 +49,10 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
   const [isTableFullscreen, setIsTableFullscreen] = useState(false)
   
   // View mode: 'total' (single col per session) vs 'rubric' (sub-cols for criteria)
-  const [viewMode, setViewMode]             = useState('total')
+  const [viewMode, setViewMode]             = useState(isIDP ? 'rubric' : 'total')
   
   // Column-wise expand/collapse state in Rubric Breakdown mode
-  const [expandedEvals, setExpandedEvals]   = useState([])
+  const [expandedEvals, setExpandedEvals]   = useState(isIDP ? [1] : [])
 
   // Close fullscreen on ESC key
   useEffect(() => {
@@ -215,6 +221,9 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
 
   // Get session label based on componentKey
   const getSessionLabel = (n) => {
+    if (isIDP) {
+      return componentKey === 'cpe' ? 'Project Proposal' : 'Term Final Presentation'
+    }
     return componentKey === 'labReport' ? `Report ${n}` : `Evaluation ${n}`
   }
 
@@ -232,7 +241,20 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
       'Writing Skill': 'Writing',
       'Organization': 'Organization',
       'Content': 'Content',
-      'Pseudocode': 'Pseudocode'
+      'Pseudocode': 'Pseudocode',
+      'Problem Identification & Understanding': 'Problem Ident.',
+      'Methodology/ Design Approach': 'Methodology',
+      'Methodology / Design Approach': 'Methodology',
+      'Literature Review & Background Study': 'Lit Review',
+      'Ethical Considerations': 'Ethics',
+      'Teamwork, Leadership & Coordination': 'Teamwork',
+      'Communication & Report Quality': 'Report Quality',
+      'Prototype Design and Implementation': 'Prototype',
+      'Use of Modern Tools & Technologies': 'Modern Tools',
+      'Societal, Health, Safety, Legal & Cultural Aspects': 'Societal/Safety',
+      'Assessment of System Performance, Sustainability, and Societal Impact': 'Performance & Impact',
+      'Project & Time Management': 'Project Mgmt',
+      'Lifelong Learning & Self-Development': 'Lifelong Learning'
     }
     if (map[clean]) return map[clean]
     if (clean.length > 15) return clean.substring(0, 13) + '..'
@@ -243,17 +265,18 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
   const compCfg = getCompConfig()
   const numEvals = compCfg?.numEvaluations || 1
   const isRubric = compCfg?.scoringMode === 'rubric'
-  // Each evaluation is scored out of maxMarks (20 for CPE, 10 for Lab Report)
+  // Each evaluation is scored out of maxMarks (20 for CPE, 10 for Lab Report, 50 for IDP)
   const perEvalMax = compCfg ? (compCfg.maxMarks || 20) : 0
 
   const activeEvalNums = useMemo(() => {
     if (!compCfg) return []
     const allNums = Array.from({ length: numEvals }, (_, i) => i + 1)
-    return allNums.filter(n => {
+    const filtered = allNums.filter(n => {
       const ec = evalCOs.find(e => e.evaluationNumber === n)
-      return ec ? ec.isActive === true : false
+      return ec ? ec.isActive === true : (isIDP ? true : false)
     })
-  }, [compCfg, numEvals, evalCOs])
+    return filtered.length > 0 ? filtered : (isIDP ? [1] : [])
+  }, [compCfg, numEvals, evalCOs, isIDP])
 
   // By default: Expand only the MOST RECENT active evaluation in Rubric mode
   useEffect(() => {
@@ -694,6 +717,11 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
                               <div className="font-bold text-gray-800 line-clamp-1 truncate" title={c.name}>
                                 {getShortCritName(c.name)}
                               </div>
+                              {c.co && (
+                                <span className="inline-block mt-0.5 px-1.5 py-0.2 bg-emerald-100 text-emerald-800 border border-emerald-300 rounded font-extrabold text-[9px]">
+                                  {c.co}
+                                </span>
+                              )}
                               <div className="text-[9px] font-semibold text-emerald-700">
                                 ({c.weight || c.maxScore}%)
                               </div>

@@ -86,26 +86,53 @@ const COLOR = {
 }
 
 // Default Criteria Templates (matched to Teacher Default Rubrics)
-const DEFAULT_CPE_CRITERIA = [
+export const DEFAULT_CPE_CRITERIA = [
   { name: 'Problem Understanding & Formulation', weight: 40, maxScore: 8 },
   { name: 'Implementation',                      weight: 30, maxScore: 6 },
   { name: 'Solution / Results & Code Readability', weight: 30, maxScore: 6 },
 ]
 
-const DEFAULT_LAB_REPORT_CRITERIA = [
+export const DEFAULT_LAB_REPORT_CRITERIA = [
   { name: 'Content',        weight: 40, maxScore: 4 },
   { name: 'Organization',   weight: 30, maxScore: 3 },
   { name: 'Writting Skill', weight: 30, maxScore: 3 },
 ]
 
+export const IDP_PROJECT_PROPOSAL_CRITERIA = [
+  { name: 'Problem Identification & Understanding', weight: 20, maxScore: 20, co: 'CO1' },
+  { name: 'Methodology/ Design Approach', weight: 25, maxScore: 25, co: 'CO2' },
+  { name: 'Literature Review & Background Study', weight: 25, maxScore: 25, co: 'CO4' },
+  { name: 'Ethical Considerations', weight: 10, maxScore: 10, co: 'CO8' },
+  { name: 'Teamwork, Leadership & Coordination', weight: 10, maxScore: 10, co: 'CO9' },
+  { name: 'Communication & Report Quality', weight: 10, maxScore: 10, co: 'CO10' }
+]
+
+export const IDP_TERM_FINAL_PRESENTATION_CRITERIA = [
+  { name: 'Methodology / Design Approach', weight: 10, maxScore: 10, co: 'CO2' },
+  { name: 'Prototype Design and Implementation', weight: 30, maxScore: 30, co: 'CO3' },
+  { name: 'Use of Modern Tools & Technologies', weight: 10, maxScore: 10, co: 'CO5' },
+  { name: 'Societal, Health, Safety, Legal & Cultural Aspects', weight: 5, maxScore: 5, co: 'CO6' },
+  { name: 'Assessment of System Performance, Sustainability, and Societal Impact', weight: 10, maxScore: 10, co: 'CO7' },
+  { name: 'Ethical Considerations', weight: 5, maxScore: 5, co: 'CO8' },
+  { name: 'Teamwork, Leadership & Coordination', weight: 10, maxScore: 10, co: 'CO9' },
+  { name: 'Communication & Report Quality', weight: 10, maxScore: 10, co: 'CO10' },
+  { name: 'Project & Time Management', weight: 5, maxScore: 5, co: 'CO11' },
+  { name: 'Lifelong Learning & Self-Development', weight: 5, maxScore: 5, co: 'CO12' }
+]
+
 // Dynamically gets default criteria for a component: uses teacher's saved comp.rubricCriteria if present, else fallback
-export const getDefaultCriteriaForComponent = (compKey, comp) => {
+export const getDefaultCriteriaForComponent = (compKey, comp, isIDP = false) => {
   if (comp?.rubricCriteria && comp.rubricCriteria.length > 0) {
     return comp.rubricCriteria.map(cr => ({
       name: cr.name,
       weight: Number(cr.weight) || 0,
       maxScore: Number(cr.maxScore) || 0,
+      co: cr.co || ''
     }))
+  }
+  if (isIDP) {
+    if (compKey === 'cpe') return IDP_PROJECT_PROPOSAL_CRITERIA.map(c => ({ ...c }))
+    if (compKey === 'labReport') return IDP_TERM_FINAL_PRESENTATION_CRITERIA.map(c => ({ ...c }))
   }
   if (compKey === 'labReport') {
     return DEFAULT_LAB_REPORT_CRITERIA.map(c => ({ ...c }))
@@ -367,10 +394,19 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
     }
   }, [modalEvalKey])
 
+  const isIDP = Boolean(
+    (offering?.course?.courseCode || '').replace(/\s+/g, '').toUpperCase() === 'CSE301' ||
+    (offering?.course?.courseName || '').toLowerCase().includes('integrated design project') ||
+    (offering?.course?.courseTitle || '').toLowerCase().includes('integrated design project')
+  )
+
   const availableCOs = useMemo(() => {
+    if (isIDP) {
+      return Array.from({ length: 12 }, (_, i) => `CO${i + 1}`)
+    }
     const cos = (dbCourseOutcomes || []).map(c => c.coNumber || c.code || c.name).filter(Boolean)
     return cos.length > 0 ? cos : ['CO1','CO2','CO3','CO4','CO5','CO6']
-  }, [dbCourseOutcomes])
+  }, [dbCourseOutcomes, isIDP])
 
   useEffect(() => { if (offering?._id) loadAll() }, [offering?._id])
 
@@ -391,7 +427,19 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
       const legacyMidQuiz = rawComps.find(c => c.key === 'midQuiz')
       const midQuizWasActive = legacyMidQuiz ? Boolean(legacyMidQuiz.isEnabled) : false
 
-      const allDefaultComps = [
+      const allDefaultComps = isIDP ? [
+        { key: 'cpe',           name: 'Project Proposal',        maxMarks: 50, isEnabled: true,  numEvaluations: 1, scoringMode: 'rubric', rubricCriteria: IDP_PROJECT_PROPOSAL_CRITERIA },
+        { key: 'labReport',     name: 'Term Final Presentation', maxMarks: 50, isEnabled: true,  numEvaluations: 1, scoringMode: 'rubric', rubricCriteria: IDP_TERM_FINAL_PRESENTATION_CRITERIA },
+        { key: 'labFinal',      name: 'Lab Final Exam',          maxMarks: 30, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'midTerm',       name: 'Lab Mid Exam',           maxMarks: 20, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'quiz',          name: 'Quiz Test',               maxMarks: 20, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'viva',          name: 'Viva-Voce',               maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'presentation',  name: 'Presentation',            maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'attendance',    name: 'Attendance',              maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'assignment',    name: 'Assignment',              maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'project',       name: 'Project / Thesis',        maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'projectReport', name: 'Project / Thesis Report', maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+      ] : [
         { key: 'cpe',           name: 'CPE',                     maxMarks: 20, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
         { key: 'labReport',     name: 'Lab Report',              maxMarks: 10, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
         { key: 'labFinal',      name: 'Lab Final Exam',          maxMarks: 30, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
@@ -407,6 +455,31 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
 
       // Filter out midQuiz so it is completely removed from the active configuration
       let mergedComps = rawComps.filter(c => c.key !== 'midQuiz').map(c => {
+        if (isIDP) {
+          if (c.key === 'cpe') {
+            return {
+              ...c,
+              name: 'Project Proposal',
+              maxMarks: 50,
+              isEnabled: true,
+              numEvaluations: 1,
+              scoringMode: 'rubric',
+              rubricCriteria: (c.rubricCriteria && c.rubricCriteria.length > 0) ? c.rubricCriteria : IDP_PROJECT_PROPOSAL_CRITERIA
+            }
+          }
+          if (c.key === 'labReport') {
+            return {
+              ...c,
+              name: 'Term Final Presentation',
+              maxMarks: 50,
+              isEnabled: true,
+              numEvaluations: 1,
+              scoringMode: 'rubric',
+              rubricCriteria: (c.rubricCriteria && c.rubricCriteria.length > 0) ? c.rubricCriteria : IDP_TERM_FINAL_PRESENTATION_CRITERIA
+            }
+          }
+          return { ...c, isEnabled: false }
+        }
         if (c.key === 'project') {
           return { ...c, name: 'Project / Thesis', maxMarks: (c.maxMarks === 0 || c.maxMarks === 20) ? 10 : (c.maxMarks || 10) }
         }
@@ -1218,12 +1291,14 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
     // Build a fake assessment object compatible with QuestionPaperEditor
     const compMeta = COMPONENT_META[openQP.key] || {}
     const compCfg  = getComp ? getComp(openQP.key) : null
+    const defaultExamDur = openQP.key === 'quiz' ? '20 Minutes' : openQP.key === 'labFinal' ? '3 Hours' : (openQP.key === 'midTerm' || openQP.key === 'midQuiz') ? '1 Hour 30 Minutes' : undefined
     const fakeAssessment = {
       _id:       openQP.key + (openQP.evalNum ? '_eval' + openQP.evalNum : '') + '_' + (offering?._id || 'lab'),
       name:      openQP.evalNum ? getSessionLabel(openQP.key, openQP.evalNum, true) : compMeta.fullLabel,
       type:      openQP.key === 'cpe' ? 'cpe' : openQP.key === 'labReport' ? 'labReport' : openQP.key === 'viva' ? 'viva' : openQP.key === 'labFinal' ? 'labFinal' : openQP.key === 'midQuiz' ? 'midQuiz' : openQP.key === 'midTerm' ? 'midTerm' : openQP.key === 'quiz' ? 'quiz' : openQP.key === 'presentation' ? 'presentation' : openQP.key === 'project' ? 'project' : openQP.key === 'projectReport' ? 'projectReport' : 'labReport',
       totalMarks: compCfg?.maxMarks || 0,
       maxMarks:   compCfg?.maxMarks || 0,
+      examDuration: defaultExamDur,
       // Extra context for LabQuestionPaperEditor
       _labContext: {
         componentKey: openQP.key,
@@ -1533,6 +1608,11 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                       )}
                       {(comp.rubricCriteria || []).map((cr, ci) => (
                         <div key={ci} className="flex items-center gap-2 bg-white rounded-lg p-2 border border-gray-100 shadow-2xs">
+                          {cr.co && (
+                            <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-300 rounded font-extrabold text-[11px] shrink-0">
+                              {cr.co}
+                            </span>
+                          )}
                           <input type="text" value={cr.name} placeholder="Criterion"
                             onChange={e => updateRubricCrit(key, ci, 'name', e.target.value)}
                             className="flex-1 px-2 py-1 text-xs font-semibold border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-200"/>
@@ -1607,9 +1687,35 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
           )
         }
 
+        const visibleSections = isIDP ? [
+          {
+            id: 'primary',
+            title: 'Project Evaluation Modules (CSE 301)',
+            dotColor: 'bg-emerald-600',
+            keys: ['cpe', 'labReport'],
+            gridCls: 'grid-cols-1 lg:grid-cols-2'
+          }
+        ] : ASSESSMENT_SECTIONS
+
         return (
           <div className="space-y-6">
-            {ASSESSMENT_SECTIONS.map(sec => {
+            {isIDP && (
+              <div className="p-4 bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50 border-2 border-emerald-300 rounded-2xl shadow-xs space-y-2">
+                <div className="flex items-center gap-2">
+                  <Award size={18} className="text-emerald-700" />
+                  <span className="font-extrabold text-sm text-emerald-950">
+                    Integrated Design Project (CSE 301) — Project Showcasing Framework
+                  </span>
+                  <span className="text-xs bg-emerald-200/70 text-emerald-900 font-bold px-2 py-0.5 rounded-full">
+                    2.0 Credits • 12 Course Outcomes (CO1 - CO12)
+                  </span>
+                </div>
+                <p className="text-xs text-emerald-800 leading-relaxed">
+                  This course is uniquely evaluated via two specialized rubric modules: <strong>Project Proposal (50%)</strong> and <strong>Term Final Presentation (50%)</strong>. Standard continuous weekly lab evaluations, lab mids/finals, and other component marks are not applicable and are automatically disabled.
+                </p>
+              </div>
+            )}
+            {visibleSections.map(sec => {
               const isTargetSection = error && errorSection === sec.id
 
               return (

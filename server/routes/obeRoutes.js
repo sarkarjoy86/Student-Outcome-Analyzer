@@ -2129,7 +2129,7 @@ router.get("/course-offerings", requireAuth, async (req, res) => {
       .populate("course")
       .populate("batch")
       .populate("semester")
-      .populate("teacher", "fullName email")
+      .populate("teacher", "fullName email designation")
       .sort({ createdAt: -1 });
     res.status(200).json({ offerings });
   } catch (error) {
@@ -2147,7 +2147,7 @@ router.get("/course-offerings/:id", requireAuth, async (req, res) => {
       .populate("course")
       .populate("batch")
       .populate("semester")
-      .populate("teacher", "fullName email");
+      .populate("teacher", "fullName email designation");
     if (!offering) {
       return res.status(404).json({ message: "Course offering not found." });
     }
@@ -2266,7 +2266,7 @@ router.post("/course-offerings", requireAuth, async (req, res) => {
         .populate("course")
         .populate("batch")
         .populate("semester")
-        .populate("teacher", "fullName email");
+        .populate("teacher", "fullName email designation");
       return res.status(201).json({
         message: "Course offering created successfully.",
         offering: populated,
@@ -2426,7 +2426,7 @@ router.put("/course-offerings/:id", requireAuth, async (req, res) => {
       .populate("course")
       .populate("batch")
       .populate("semester")
-      .populate("teacher", "fullName email");
+      .populate("teacher", "fullName email designation");
 
     res.status(200).json({
       message: "Course offering updated successfully.",
@@ -2457,7 +2457,7 @@ router.put("/course-offerings/:id/replace-teacher", requireAuth, async (req, res
       .populate("course")
       .populate("batch")
       .populate("semester")
-      .populate("teacher", "fullName email");
+      .populate("teacher", "fullName email designation");
 
     if (!offering) {
       return res.status(404).json({ message: "Course offering not found." });
@@ -2522,7 +2522,7 @@ router.put("/course-offerings/:id/replace-teacher", requireAuth, async (req, res
       .populate("course")
       .populate("batch")
       .populate("semester")
-      .populate("teacher", "fullName email");
+      .populate("teacher", "fullName email designation");
 
     res.status(200).json({
       message: `Course offering successfully transferred to ${newTeacherDoc.fullName}. All assessment records, marks, and student data are preserved.`,
@@ -3390,7 +3390,7 @@ router.get(
         .populate("course")
         .populate("semester")
         .populate("batch")
-        .populate("teacher", "fullName email");
+        .populate("teacher", "fullName email designation");
       if (!offering) {
         return res.status(404).json({ message: "Course offering not found." });
       }
@@ -3408,6 +3408,7 @@ router.get(
         batchName: offering.batch?.batchName || offering.batch?.name,
         teacherName: offering.teacher?.fullName,
         teacherEmail: offering.teacher?.email,
+        teacherDesignation: offering.teacher?.designation || "Lecturer",
       };
 
       const sectionDoc = offering.batch
