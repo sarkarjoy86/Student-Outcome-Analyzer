@@ -938,7 +938,6 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
           <span className={'px-3 py-1.5 rounded-xl text-sm font-extrabold border ' + (sumOk ? 'bg-green-50 text-green-700 border-green-200' : 'bg-red-50 text-red-600 border-red-200')}>
             {sumOk ? '✓' : '⚠'} Total: {enabledSum} / 100
           </span>
-          {error && <span className="flex items-center gap-1 text-xs text-red-600 font-medium"><AlertCircle size={13}/>{error}</span>}
           {success && <span className="flex items-center gap-1 text-xs text-green-600 font-medium"><CheckCircle2 size={13}/>{success}</span>}
           <button onClick={handleSave} disabled={saving || !sumOk}
             className="flex items-center gap-2 px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white rounded-xl font-bold text-sm shadow-md transition-all active:scale-95 cursor-pointer">
