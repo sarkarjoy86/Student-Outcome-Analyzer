@@ -341,8 +341,14 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
       })
 
       const rawMappings = evalCOData?.mappings || []
-      // Sanitize: replace any stale legacy criteria (e.g. old static 'Problem Analysis') with current component default
-      const cleanedMappings = rawMappings.map(m => {
+      // Sanitize: prune orphan sessions beyond numEvaluations and replace any stale legacy criteria
+      const cleanedMappings = rawMappings.filter(m => {
+        const comp = mergedComps.find(c => c.key === m.componentKey)
+        if (comp && ['cpe', 'labReport'].includes(comp.key)) {
+          return m.evaluationNumber <= (Number(comp.numEvaluations) || 1)
+        }
+        return true
+      }).map(m => {
         const crList = m.rubricCriteria || []
         const hasLegacy = crList.some(c => c.name === 'Problem Analysis' || c.name === 'Pseudo-code')
         if (hasLegacy) {
@@ -681,26 +687,37 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
       setSaving(true)
       setError('')
 
-      // Protection: Verify active sessions do not exceed total sessions
       if (modalEvalKey) {
-        const activeCount = evalCOs.filter(e => e.componentKey === modalEvalKey && e.isActive === true).length
         const currentComp = getComp(modalEvalKey)
         const numEvals = Number(currentComp?.numEvaluations) || 0
-        if (numEvals < activeCount) {
-          const compTitle = modalEvalKey === 'labReport' ? 'Lab Report' : 'Continuous Performance Evaluation (CPE)'
-          setError(`Cannot save: ${compTitle} has ${activeCount} active session(s), which exceeds total sessions (${numEvals}). Please deactivate or delete sessions from the list first.`)
-          setSaving(false)
-          return
+        const activeCount = Array.from({ length: numEvals }, (_, i) => i + 1)
+          .filter(n => getEvalCO(modalEvalKey, n).isActive === true).length
+
+        // Rule for Mark as Completed: all sessions must be active
+        if (currentComp?.isCompleted) {
+          if (activeCount < numEvals || activeCount === 0) {
+            const itemType = modalEvalKey === 'labReport' ? 'reports' : 'sessions'
+            setError(`Cannot mark as completed: All ${numEvals} ${itemType} must be active. Currently ${activeCount} of ${numEvals} are active. Click "Activate All" first.`)
+            setSaving(false)
+            return
+          }
         }
       }
 
-      // 1. Save full lab configuration (including updated numEvaluations from Add/Remove Session)
+      // 1. Save full lab configuration
       if (config?.components) {
         const cfgRes = await apiService.saveLabConfig(offering._id, { components: config.components, totalMarks: 100 })
         if (cfgRes?.config) setConfig(cfgRes.config)
       }
-      // 2. Save all evaluation sessions, COs, active states, dates (and delete any removed sessions & their marks)
-      const res = await apiService.saveLabEvaluationCO(offering._id, evalCOs)
+      // 2. Prune any evaluations beyond numEvaluations and save
+      const validEvalCOs = evalCOs.filter(e => {
+        const comp = (config?.components || []).find(c => c.key === e.componentKey)
+        if (comp && ['cpe', 'labReport'].includes(comp.key)) {
+          return e.evaluationNumber <= (Number(comp.numEvaluations) || 1)
+        }
+        return true
+      })
+      const res = await apiService.saveLabEvaluationCO(offering._id, validEvalCOs)
       if (res?.mappings) {
         setEvalCOs(res.mappings)
       }
@@ -710,7 +727,6 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
       setModalEvalKey(null)
       setModalInitialSnapshot(null)
       setShowUnsavedConfirm(false)
-      // Reload fresh config from server so the view reflects exactly what was persisted
       await loadAll()
     } catch (e) {
       setError(e.message || 'Failed to save configuration')
@@ -934,23 +950,36 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
         setSaving(false); return
       }
 
-      // Protection: Verify that no multi-eval component's numEvaluations is less than its active sessions
+      // Verification for multi-eval components (CPE and Lab Report)
       for (const comp of (config.components || [])) {
         if (comp.isEnabled && ['cpe', 'labReport'].includes(comp.key)) {
-          const activeCount = evalCOs.filter(e => e.componentKey === comp.key && e.isActive === true).length
           const numEvals = Number(comp.numEvaluations) || 0
-          if (numEvals < activeCount) {
-            const compTitle = comp.key === 'labReport' ? 'Lab Report' : 'Continuous Performance Evaluation (CPE)'
-            const detailsBtn = comp.key === 'labReport' ? 'Report Details' : 'Evaluation Details'
-            setError(`Cannot save configuration: ${compTitle} has ${activeCount} active session(s), but probable sessions is set to ${numEvals}. You cannot decrease below active sessions. Please delete or deactivate sessions from "${detailsBtn}" first.`)
-            setSaving(false)
-            return
+          const activeCount = Array.from({ length: numEvals }, (_, i) => i + 1)
+            .filter(n => getEvalCO(comp.key, n).isActive === true).length
+
+          // Mark as Completed condition: all probable sessions must be active
+          if (comp.isCompleted) {
+            if (activeCount < numEvals || activeCount === 0) {
+              const itemType = comp.key === 'labReport' ? 'reports' : 'sessions'
+              const detailsBtn = comp.key === 'labReport' ? 'Report Details' : 'Evaluation Details'
+              setError(`Cannot mark as completed: All ${numEvals} ${itemType} must be active. Currently ${activeCount} of ${numEvals} are active. Open "${detailsBtn}" to activate all ${itemType} first.`)
+              setSaving(false)
+              return
+            }
           }
         }
       }
 
+      const validEvalCOs = evalCOs.filter(e => {
+        const comp = (config.components || []).find(c => c.key === e.componentKey)
+        if (comp && ['cpe', 'labReport'].includes(comp.key)) {
+          return e.evaluationNumber <= (Number(comp.numEvaluations) || 1)
+        }
+        return true
+      })
+
       await apiService.saveLabConfig(offering._id, { components: config.components, totalMarks: 100 })
-      await apiService.saveLabEvaluationCO(offering._id, evalCOs)
+      await apiService.saveLabEvaluationCO(offering._id, validEvalCOs)
       setSuccess('Lab assessment config saved!'); setTimeout(() => setSuccess(''), 3000)
       if (onConfigSaved) onConfigSaved()
     } catch (err) { setError(err.message || 'Failed to save') }
@@ -1116,7 +1145,9 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
 
                         return (
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <label className="text-xs text-gray-500 font-semibold whitespace-nowrap" title="Estimated number of lab sessions">Probable Sessions</label>
+                            <label className="text-xs text-gray-500 font-semibold whitespace-nowrap" title={key === 'labReport' ? 'Estimated number of lab reports' : 'Estimated number of lab sessions'}>
+                              {key === 'labReport' ? 'Probable Reports' : 'Probable Sessions'}
+                            </label>
                             <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden bg-white shadow-2xs">
                               <button
                                 type="button"
@@ -1284,10 +1315,24 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                           <input
                             type="checkbox"
                             checked={Boolean(comp.isCompleted)}
-                            onChange={e => updateComp(key, 'isCompleted', e.target.checked)}
+                            onChange={e => {
+                              const willCheck = e.target.checked
+                              if (willCheck) {
+                                const activeCount = Array.from({ length: numEvals }, (_, i) => i + 1)
+                                  .filter(n => getEvalCO(key, n).isActive === true).length
+                                if (activeCount < numEvals || activeCount === 0) {
+                                  const itemType = key === 'labReport' ? 'reports' : 'sessions'
+                                  const detailsBtn = key === 'labReport' ? 'Report Details' : 'Evaluation Details'
+                                  setError(`Cannot mark as completed: All ${numEvals} ${itemType} must be active. Currently ${activeCount} of ${numEvals} are active. Open "${detailsBtn}" to activate all ${itemType} first.`)
+                                  return
+                                }
+                              }
+                              setError('')
+                              updateComp(key, 'isCompleted', willCheck)
+                            }}
                             className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
                           />
-                          <span>{comp.isCompleted ? '✓ Completed' : 'Mark as Completed'}</span>
+                          <span>{comp.isCompleted ? (key === 'labReport' ? '✓ Reports Completed' : '✓ Completed') : 'Mark as Completed'}</span>
                         </label>
                       </>
                     )}
@@ -1381,10 +1426,14 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                           {meta.fullLabel}
                         </h3>
                         <span className={'text-xs font-bold px-2 py-0.5 rounded-full ' + cls.badgeBg + ' ' + cls.text}>
-                          {numEvals} Sessions Total
+                          {numEvals} {key === 'labReport' ? 'Reports Total' : 'Sessions Total'}
                         </span>
                       </div>
-                      <p className="text-xs text-gray-500 mt-0.5">Configure date, mapped CO, active status, rubrics, and question papers for each session</p>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        {key === 'labReport'
+                          ? 'Configure date, mapped CO, active status, rubrics, and question papers for each report'
+                          : 'Configure date, mapped CO, active status, rubrics, and question papers for each session'}
+                      </p>
                     </div>
                   </div>
 
@@ -1674,10 +1723,23 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                       <input
                         type="checkbox"
                         checked={Boolean(comp.isCompleted)}
-                        onChange={e => updateComp(key, 'isCompleted', e.target.checked)}
+                        onChange={e => {
+                          const willCheck = e.target.checked
+                          if (willCheck) {
+                            const activeCount = Array.from({ length: numEvals }, (_, i) => i + 1)
+                              .filter(n => getEvalCO(key, n).isActive === true).length
+                            if (activeCount < numEvals || activeCount === 0) {
+                              const itemType = key === 'labReport' ? 'reports' : 'sessions'
+                              setError(`Cannot mark as completed: All ${numEvals} ${itemType} must be active. Currently ${activeCount} of ${numEvals} are active. Click "Activate All" first.`)
+                              return
+                            }
+                          }
+                          setError('')
+                          updateComp(key, 'isCompleted', willCheck)
+                        }}
                         className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
                       />
-                      <span>{comp.isCompleted ? '✓ Evaluation Completed' : 'Mark as Completed'}</span>
+                      <span>{comp.isCompleted ? (key === 'labReport' ? '✓ Reports Completed' : '✓ Evaluation Completed') : 'Mark as Completed'}</span>
                     </label>
                   </div>
                   <div className="flex items-center gap-3">
