@@ -3473,7 +3473,7 @@ function EditorLoadingFallback() {
                           if (comp.isCompleted) {
                             return { label: 'Evaluated', badge: 'bg-emerald-50 text-emerald-800 border-emerald-300' }
                           }
-                          return { label: 'Ongoing', badge: 'bg-sky-50 text-sky-800 border-sky-300' }
+                          return { label: 'Ongoing', badge: 'bg-purple-50 text-purple-700 border-purple-200' }
                         }
 
                         // Single component status:
@@ -3680,8 +3680,8 @@ function EditorLoadingFallback() {
                       </div>
 
                       {isSessional && (
-                        <div className="flex items-start gap-2.5 bg-sky-50/40 p-2.5 rounded-xl border border-sky-200/60">
-                          <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-md font-medium bg-sky-100 text-sky-900 border border-sky-300">
+                        <div className="flex items-start gap-2.5 bg-purple-50/40 p-2.5 rounded-xl border border-purple-200/60">
+                          <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-md font-medium bg-purple-100 text-purple-800 border border-purple-200">
                             Ongoing
                           </span>
                           <span className="leading-snug font-medium text-slate-700 text-[11px]">
