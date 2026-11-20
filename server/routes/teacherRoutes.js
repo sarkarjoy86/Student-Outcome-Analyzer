@@ -1190,88 +1190,15 @@ router.get('/teacher/question-bank', requireAuth, async (req, res) => {
       filter.courseOffering = { $in: offeringIds }
     }
 
-    const papers = await QuestionPaper.find(filter)
-      .populate({
-        path: 'assessment',
-        model: 'Assessment'
-      })
-      .populate({
-        path: 'courseOffering',
-        model: 'CourseOffering',
-        populate: [
-          { path: 'course' },
-          { path: 'batch' },
-          { path: 'semester' },
-          { path: 'teacher', select: 'fullName email' }
-        ]
-      })
-      .populate('createdBy', 'fullName email')
+    const isSessionalCourse = Boolean(targetCourse && targetCourse.courseType === 'sessional')
 
-    // Proactively clean up any rogue QuestionPaper documents linked to direct marks assessments
-    const roguePaperIds = papers
-      .filter(p => p.assessment && isDirectMarksAssessment(p.assessment))
-      .map(p => p._id)
-    if (roguePaperIds.length > 0) {
-      try {
-        await QuestionPaper.deleteMany({ _id: { $in: roguePaperIds } })
-      } catch (cleanupErr) {
-        console.warn('Failed to clean up rogue question papers:', cleanupErr.message)
-      }
-    }
-
-    // Filter out deleted assessments and direct marks assessments (Class Participation, Attendance, Performance)
-    const activePapers = papers.filter(p => p.assessment && p.courseOffering && !isDirectMarksAssessment(p.assessment))
-
-    // Query historical ArchivedQuestionBank papers matching this course (or all archives if no courseId specified)
-    let archivedPapers = []
-    try {
-      const allArchives = await ArchivedQuestionBank.find({}).lean()
-      const matchingArchives = targetCourse
-        ? allArchives.filter(arch => isCourseMatch(
-            { code: targetCourse.courseCode, name: targetCourse.courseName },
-            { code: arch.courseCode, name: arch.courseName }
-          ))
-        : allArchives
-
-      archivedPapers = matchingArchives.map(arch => ({
-        _id: String(arch._id),
-        isArchivedPaper: true,
-        assessment: {
-          _id: String(arch._id),
-          name: arch.assessmentName,
-          type: arch.assessmentType,
-          maxMarks: arch.assessmentType === 'midTerm' ? 20 : (arch.assessmentType === 'final' ? 50 : 15),
-          numQuestions: arch.numQuestions || arch.questions?.length || 0
-        },
-        courseOffering: {
-          _id: `arch_offering_${arch._id}`,
-          course: {
-            _id: targetCourse ? targetCourse._id : `arch_course_${arch.courseCodeKey}`,
-            courseCode: arch.courseCode,
-            courseName: arch.courseName
-          },
-          semester: {
-            _id: `sem_${arch.semester.replace(/\s+/g, '_')}`,
-            semesterName: arch.semester,
-            academicYear: arch.academicYear
-          },
-          section: null, // Sectionless for historical archives
-          academicYear: arch.academicYear,
-          teacher: { fullName: 'Department Archive' }
-        },
-        content: arch.content,
-        rawText: arch.rawText,
-        createdBy: { fullName: 'Central Exam Archive', email: 'archive@baiust.edu.bd' },
-        createdAt: arch.createdAt
-      }))
-    } catch (archErr) {
-      console.warn('Failed to query ArchivedQuestionBank:', archErr.message)
-    }
-
-    // Query Sessional / Lab Question Papers (LabQuestionPaper collection)
-    let labPapers = []
-    try {
-      const rawLabPapers = await LabQuestionPaper.find(filter)
+    let activePapers = []
+    if (!isSessionalCourse) {
+      const papers = await QuestionPaper.find(filter)
+        .populate({
+          path: 'assessment',
+          model: 'Assessment'
+        })
         .populate({
           path: 'courseOffering',
           model: 'CourseOffering',
@@ -1282,61 +1209,143 @@ router.get('/teacher/question-bank', requireAuth, async (req, res) => {
             { path: 'teacher', select: 'fullName email' }
           ]
         })
-        .lean()
+        .populate('createdBy', 'fullName email')
 
-      const LAB_META = {
-        cpe:           { fullLabel: 'Continuous Performance Evaluation' },
-        labReport:     { fullLabel: 'Lab Report' },
-        labFinal:      { fullLabel: 'Lab Final Exam' },
-        midTerm:       { fullLabel: 'Mid Term Exam' },
-        quiz:          { fullLabel: 'Quiz Test' },
-        midQuiz:       { fullLabel: 'Mid Term Exam' },
-        presentation:  { fullLabel: 'Presentation' },
-        assignment:    { fullLabel: 'Assignment' },
-        project:       { fullLabel: 'Project / Thesis' },
-        projectReport: { fullLabel: 'Project / Thesis Report' },
+      // Proactively clean up any rogue QuestionPaper documents linked to direct marks assessments
+      const roguePaperIds = papers
+        .filter(p => p.assessment && isDirectMarksAssessment(p.assessment))
+        .map(p => p._id)
+      if (roguePaperIds.length > 0) {
+        try {
+          await QuestionPaper.deleteMany({ _id: { $in: roguePaperIds } })
+        } catch (cleanupErr) {
+          console.warn('Failed to clean up rogue question papers:', cleanupErr.message)
+        }
       }
 
-      labPapers = rawLabPapers
-        .filter(lp => lp.componentKey !== 'viva' && lp.componentKey !== 'attendance' && lp.content && lp.content.trim())
-        .map(lp => {
-          const meta = LAB_META[lp.componentKey] || { fullLabel: lp.componentKey }
-          let displayName = meta.fullLabel
-          if (lp.evaluationNumber) {
-            const padStr = String(lp.evaluationNumber).padStart(2, '0')
-            if (lp.componentKey === 'labReport') displayName = `Lab Report ${padStr}`
-            else if (lp.componentKey === 'cpe') displayName = `Evaluation ${padStr}`
-            else displayName = `${meta.fullLabel} ${padStr}`
-          }
-
-          return {
-            _id: String(lp._id),
-            isLabPaper: true,
-            componentKey: lp.componentKey,
-            evaluationNumber: lp.evaluationNumber,
-            assessment: {
-              _id: String(lp._id),
-              name: displayName,
-              type: lp.componentKey,
-              maxMarks: Number(lp.meta?.totalMarks) || (lp.questions?.reduce((acc, q) => acc + (Number(q.marks) || 0), 0)) || 0,
-              numQuestions: lp.questions?.length || 0,
-              _labContext: {
-                componentKey: lp.componentKey,
-                evalNum: lp.evaluationNumber
-              }
-            },
-            courseOffering: lp.courseOffering,
-            content: lp.content,
-            questions: lp.questions || [],
-            createdBy: lp.courseOffering?.teacher || { fullName: 'Course Teacher' },
-            createdAt: lp.createdAt
-          }
-        })
-    } catch (labErr) {
-      console.warn('Failed to query LabQuestionPaper for question bank:', labErr.message)
+      // Filter out deleted assessments and direct marks assessments (Class Participation, Attendance, Performance)
+      activePapers = papers.filter(p => p.assessment && p.courseOffering && !isDirectMarksAssessment(p.assessment))
     }
 
-    const combinedPapers = [...activePapers, ...labPapers, ...archivedPapers]
+    // Query historical ArchivedQuestionBank papers matching this course (ONLY for theory courses)
+    let archivedPapers = []
+    if (!isSessionalCourse) {
+      try {
+        const allArchives = await ArchivedQuestionBank.find({}).lean()
+        const matchingArchives = targetCourse
+          ? allArchives.filter(arch => isCourseMatch(
+              { code: targetCourse.courseCode, name: targetCourse.courseName },
+              { code: arch.courseCode, name: arch.courseName }
+            ))
+          : allArchives
+
+        archivedPapers = matchingArchives.map(arch => ({
+          _id: String(arch._id),
+          isArchivedPaper: true,
+          assessment: {
+            _id: String(arch._id),
+            name: arch.assessmentName,
+            type: arch.assessmentType,
+            maxMarks: arch.assessmentType === 'midTerm' ? 20 : (arch.assessmentType === 'final' ? 50 : 15),
+            numQuestions: arch.numQuestions || arch.questions?.length || 0
+          },
+          courseOffering: {
+            _id: `arch_offering_${arch._id}`,
+            course: {
+              _id: targetCourse ? targetCourse._id : `arch_course_${arch.courseCodeKey}`,
+              courseCode: arch.courseCode,
+              courseName: arch.courseName
+            },
+            semester: {
+              _id: `sem_${arch.semester.replace(/\s+/g, '_')}`,
+              semesterName: arch.semester,
+              academicYear: arch.academicYear
+            },
+            section: null, // Sectionless for historical archives
+            academicYear: arch.academicYear,
+            teacher: { fullName: 'Department Archive' }
+          },
+          content: arch.content,
+          rawText: arch.rawText,
+          createdBy: { fullName: 'Central Exam Archive', email: 'archive@baiust.edu.bd' },
+          createdAt: arch.createdAt
+        }))
+      } catch (archErr) {
+        console.warn('Failed to query ArchivedQuestionBank:', archErr.message)
+      }
+    }
+
+    // Query Sessional / Lab Question Papers (LabQuestionPaper collection)
+    let labPapers = []
+    if (isSessionalCourse || !targetCourse) {
+      try {
+        const rawLabPapers = await LabQuestionPaper.find(filter)
+          .populate({
+            path: 'courseOffering',
+            model: 'CourseOffering',
+            populate: [
+              { path: 'course' },
+              { path: 'batch' },
+              { path: 'semester' },
+              { path: 'teacher', select: 'fullName email' }
+            ]
+          })
+          .lean()
+
+        const LAB_META = {
+          cpe:           { fullLabel: 'Continuous Performance Evaluation' },
+          labReport:     { fullLabel: 'Lab Report' },
+          labFinal:      { fullLabel: 'Lab Final Exam' },
+          midTerm:       { fullLabel: 'Lab Mid Exam' },
+          quiz:          { fullLabel: 'Quiz Test' },
+          midQuiz:       { fullLabel: 'Lab Mid Exam' },
+          presentation:  { fullLabel: 'Presentation' },
+          assignment:    { fullLabel: 'Assignment' },
+          project:       { fullLabel: 'Project / Thesis' },
+          projectReport: { fullLabel: 'Project / Thesis Report' },
+        }
+
+        labPapers = rawLabPapers
+          .filter(lp => lp.componentKey !== 'viva' && lp.componentKey !== 'attendance' && lp.content && lp.content.trim())
+          .map(lp => {
+            const meta = LAB_META[lp.componentKey] || { fullLabel: lp.componentKey }
+            let displayName = meta.fullLabel
+            if (lp.evaluationNumber) {
+              const padStr = String(lp.evaluationNumber).padStart(2, '0')
+              if (lp.componentKey === 'labReport') displayName = `Lab Report ${padStr}`
+              else if (lp.componentKey === 'cpe') displayName = `Evaluation ${padStr}`
+              else displayName = `${meta.fullLabel} ${padStr}`
+            }
+
+            return {
+              _id: String(lp._id),
+              isLabPaper: true,
+              componentKey: lp.componentKey,
+              evaluationNumber: lp.evaluationNumber,
+              assessment: {
+                _id: String(lp._id),
+                name: displayName,
+                type: lp.componentKey,
+                maxMarks: Number(lp.meta?.totalMarks) || (lp.questions?.reduce((acc, q) => acc + (Number(q.marks) || 0), 0)) || 0,
+                numQuestions: lp.questions?.length || 0,
+                _labContext: {
+                  componentKey: lp.componentKey,
+                  evalNum: lp.evaluationNumber
+                }
+              },
+              courseOffering: lp.courseOffering,
+              content: lp.content,
+              questions: lp.questions || [],
+              createdBy: lp.courseOffering?.teacher || { fullName: 'Course Teacher' },
+              createdAt: lp.createdAt
+            }
+          })
+      } catch (labErr) {
+        console.warn('Failed to query LabQuestionPaper for question bank:', labErr.message)
+      }
+    }
+
+    const combinedPapers = isSessionalCourse ? labPapers : (!targetCourse ? [...activePapers, ...labPapers, ...archivedPapers] : [...activePapers, ...archivedPapers])
     res.status(200).json({ papers: combinedPapers })
   } catch (error) {
     res.status(500).json({ message: 'Error fetching question bank', error: error.message })

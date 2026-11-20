@@ -212,13 +212,14 @@ export const parseLabPaperId = (paperId) => {
   return null
 }
 
-const getQBankGroupName = (paper) => {
+const getQBankGroupName = (paper, isSessional = false) => {
   if (!paper || isDirectMarksAssessment(paper?.assessment)) return null
+  const isLab = isSessional || Boolean(paper?.isLabPaper) || Boolean(paper?.componentKey) || Boolean(paper?.assessment?._labContext)
   const name = paper?.assessment?.name || ''
   const type = (paper?.componentKey || paper?.assessment?.type || '').toLowerCase().trim()
 
   // Sessional / Lab components
-  if (type === 'cpe' || /^evaluation\s*\d+/i.test(name) || name.toLowerCase().includes('continuous performance')) {
+  if (type === 'cpe' || /^evaluation\s*\d+/i.test(name) || name.toLowerCase().includes('continuous performance') || name.toLowerCase() === 'cpe') {
     return 'Continuous Performance Evaluation'
   }
   if (type === 'labreport' || /^lab\s*report\s*\d+/i.test(name) || name.toLowerCase().includes('lab report')) {
@@ -227,8 +228,11 @@ const getQBankGroupName = (paper) => {
   if (type === 'labfinal' || name.toLowerCase().includes('lab final')) {
     return 'Lab Final Exam'
   }
+  if (isLab && (type === 'midquiz' || type === 'midterm' || name.toLowerCase().includes('mid'))) {
+    return 'Lab Mid Exam'
+  }
   if (type === 'midquiz' || type === 'midterm' || name.toLowerCase().includes('mid term') || name.toLowerCase().includes('midterm')) {
-    return 'Mid Term Exam'
+    return isLab ? 'Lab Mid Exam' : 'Mid Term Exam'
   }
   if (type === 'quiz' || name.toLowerCase().includes('quiz')) {
     return 'Quiz Test'
@@ -244,6 +248,11 @@ const getQBankGroupName = (paper) => {
   }
   if (type === 'project' || name.toLowerCase().includes('project')) {
     return 'Project / Thesis'
+  }
+
+  // Theory Final
+  if (name.toLowerCase() === 'final' || type === 'final' || type === 'termfinal') {
+    return isLab ? 'Lab Final Exam' : 'Final'
   }
 
   // Theory CTs
@@ -5052,7 +5061,36 @@ function EditorLoadingFallback() {
 
           {/* TAB 4: QUESTION BANK */}
           {activeTab === 'questionBank' && (() => {
-            const validQBankPapers = qBankPapers.filter(p => !isDirectMarksAssessment(p?.assessment) && p?.componentKey !== 'viva' && p?.assessment?.type !== 'viva')
+            const validQBankPapers = qBankPapers.filter(p => {
+              if (isDirectMarksAssessment(p?.assessment)) return false
+              if (p?.componentKey === 'viva' || p?.assessment?.type === 'viva') return false
+              if (isSessional) {
+                return Boolean(p?.isLabPaper || p?.componentKey || p?.assessment?._labContext)
+              } else {
+                return !p?.isLabPaper && !p?.componentKey && !p?.assessment?._labContext
+              }
+            })
+
+            const defaultSessionalGroups = [
+              'Continuous Performance Evaluation',
+              'Lab Report',
+              'Lab Final Exam',
+              'Lab Mid Exam'
+            ]
+            const configuredLabComps = (labAssessmentConfig?.components || [])
+              .filter(c => c.isEnabled && !['viva', 'attendance', 'cpe', 'labReport', 'labFinal', 'midTerm'].includes(c.key))
+              .map(c => {
+                if (c.key === 'quiz') return 'Quiz Test'
+                if (c.key === 'presentation') return 'Presentation'
+                if (c.key === 'assignment') return 'Assignment'
+                if (c.key === 'project') return 'Project / Thesis'
+                if (c.key === 'projectReport') return 'Project / Thesis Report'
+                return c.name || c.key
+              })
+            const savedGroups = validQBankPapers.map(p => getQBankGroupName(p, isSessional)).filter(Boolean)
+            const groupsToShow = isSessional
+              ? [...new Set([...defaultSessionalGroups, ...configuredLabComps, ...savedGroups])]
+              : [...new Set(validQBankPapers.map(p => getQBankGroupName(p, isSessional)).filter(Boolean))].sort()
 
             return (
               <div className="space-y-6">
@@ -5062,7 +5100,7 @@ function EditorLoadingFallback() {
                 </div>
 
                 {/* Breadcrumb Navigation */}
-                {validQBankPapers.length > 0 && (
+                {(validQBankPapers.length > 0 || isSessional) && (
                   <div className="flex items-center gap-2 text-sm text-gray-500 font-semibold mb-6 bg-gray-50 p-4 rounded-xl border border-gray-150">
                     <button
                       onClick={() => setQBankPath({ type: null, session: null, section: null })}
@@ -5105,7 +5143,7 @@ function EditorLoadingFallback() {
                   </div>
                 )}
 
-                {validQBankPapers.length === 0 ? (
+                {(!isSessional && validQBankPapers.length === 0) ? (
                   <div className="bg-white rounded-2xl border p-12 text-center text-gray-500 font-semibold shadow-sm">
                     No question papers found for this course in the question archives.
                   </div>
@@ -5124,7 +5162,7 @@ function EditorLoadingFallback() {
                         if (n.includes('lab final')) {
                           return { icon: GraduationCap, bg: 'bg-rose-50', text: 'text-rose-700', hoverBorder: 'hover:border-rose-300', badge: 'bg-rose-100 text-rose-800 border-rose-200' }
                         }
-                        if (n.includes('mid term') || n.includes('midterm')) {
+                        if (n.includes('lab mid') || n.includes('mid term') || n.includes('midterm')) {
                           return { icon: BookOpen, bg: 'bg-orange-50', text: 'text-orange-700', hoverBorder: 'hover:border-orange-300', badge: 'bg-orange-100 text-orange-800 border-orange-200' }
                         }
                         if (n.includes('quiz')) {
@@ -5146,45 +5184,65 @@ function EditorLoadingFallback() {
                       }
 
                       return (
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                          {[...new Set(validQBankPapers.map(p => getQBankGroupName(p)).filter(Boolean))]
-                            .sort()
-                            .map(name => {
-                              const vis = getGroupVisuals(name)
-                              const IconComp = vis.icon
-                              return (
-                                <div
-                                  key={name}
-                                  onClick={() => setQBankPath({ type: name, session: null, section: null })}
-                                  className={`bg-white hover:bg-gray-50/50 cursor-pointer p-6 rounded-2xl border-2 border-gray-150 ${vis.hoverBorder} shadow-sm hover:shadow-md transition-all duration-300 transform hover:-translate-y-1 flex items-center justify-between group`}
-                                >
-                                  <div className="flex items-center gap-4">
-                                    <div className={`p-3 ${vis.bg} ${vis.text} rounded-xl group-hover:scale-110 transition-transform duration-200`}>
-                                      <IconComp size={22} />
-                                    </div>
-                                    <div>
-                                      <h4 className="text-base font-bold text-gray-800 group-hover:text-gray-900 transition-colors">{name}</h4>
-                                      <p className="text-[11px] text-gray-400 font-semibold mt-0.5">Click to view sessions</p>
-                                    </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                          {groupsToShow.map(name => {
+                            const vis = getGroupVisuals(name)
+                            const IconComp = vis.icon
+                            const count = validQBankPapers.filter(p => getQBankGroupName(p, isSessional) === name).length
+                            return (
+                              <div
+                                key={name}
+                                onClick={() => setQBankPath({ type: name, session: null, section: null })}
+                                className={`bg-white hover:bg-gray-50/50 cursor-pointer p-6 rounded-2xl border-2 border-gray-150 ${vis.hoverBorder} shadow-sm hover:shadow-md transition-all duration-300 transform hover:-translate-y-1 flex items-center justify-between group`}
+                              >
+                                <div className="flex items-center gap-4">
+                                  <div className={`p-3 ${vis.bg} ${vis.text} rounded-xl group-hover:scale-110 transition-transform duration-200`}>
+                                    <IconComp size={22} />
                                   </div>
-                                  <div className="flex items-center gap-2">
-                                    <span className={`text-[11px] ${vis.badge} font-bold px-2.5 py-0.5 rounded-full border`}>
-                                      {validQBankPapers.filter(p => getQBankGroupName(p) === name).length}
-                                    </span>
-                                    <ChevronRight size={16} className="text-gray-400 group-hover:text-gray-700 transition-colors" />
+                                  <div>
+                                    <h4 className="text-base font-bold text-gray-800 group-hover:text-gray-900 transition-colors">{name}</h4>
+                                    <p className="text-[11px] text-gray-400 font-semibold mt-0.5">Click to view sessions</p>
                                   </div>
                                 </div>
-                              )
-                            })}
+                                <div className="flex items-center gap-2">
+                                  <span className={`text-[11px] ${vis.badge} font-bold px-2.5 py-0.5 rounded-full border`}>
+                                    {count}
+                                  </span>
+                                  <ChevronRight size={16} className="text-gray-400 group-hover:text-gray-700 transition-colors" />
+                                </div>
+                              </div>
+                            )
+                          })}
                         </div>
                       )
                     })()}
 
                     {/* LEVEL 2: Select Session */}
                     {qBankPath.type && !qBankPath.session && (() => {
-                      const papersForType = validQBankPapers.filter(p => getQBankGroupName(p) === qBankPath.type)
+                      const papersForType = validQBankPapers.filter(p => getQBankGroupName(p, isSessional) === qBankPath.type)
                       const uniqueSessions = [...new Set(papersForType.map(p => getQBankSessionName(p)).filter(Boolean))].sort()
-                      const isMidOrFinal = ['final', 'mid term', 'midterm', 'mid'].some(kw => (qBankPath.type || '').toLowerCase().includes(kw))
+                      const isMidOrFinal = ['final', 'mid term', 'midterm', 'mid', 'lab final', 'lab mid'].some(kw => (qBankPath.type || '').toLowerCase().includes(kw))
+
+                      if (papersForType.length === 0) {
+                        return (
+                          <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center space-y-3 shadow-xs">
+                            <div className="w-14 h-14 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
+                              <FolderOpen size={26} />
+                            </div>
+                            <h4 className="font-extrabold text-gray-800 text-base">No Saved Question Papers Yet</h4>
+                            <p className="text-xs text-gray-500 font-semibold max-w-md mx-auto">
+                              No question papers have been saved for <span className="font-bold text-gray-700">{qBankPath.type}</span> in this sessional course yet.
+                              You can create, customize, and save question papers in the <span className="font-bold text-emerald-800">Lab Assessments</span> tab.
+                            </p>
+                            <button
+                              onClick={() => setActiveTab('labSetup')}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+                            >
+                              <FlaskConical size={14} /> Open Lab Assessments
+                            </button>
+                          </div>
+                        )
+                      }
 
                       return (
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -5224,10 +5282,10 @@ function EditorLoadingFallback() {
                     {/* LEVEL 3: Select Section (Only for CTs/Assessments that actually have sections) */}
                     {qBankPath.type && qBankPath.session && !qBankPath.section && (() => {
                       const papersForSession = validQBankPapers.filter(
-                        p => getQBankGroupName(p) === qBankPath.type &&
+                        p => getQBankGroupName(p, isSessional) === qBankPath.type &&
                           getQBankSessionName(p) === qBankPath.session
                       )
-                      const isMidOrFinal = ['final', 'mid term', 'midterm', 'mid'].some(kw => (qBankPath.type || '').toLowerCase().includes(kw))
+                      const isMidOrFinal = ['final', 'mid term', 'midterm', 'mid', 'lab final', 'lab mid'].some(kw => (qBankPath.type || '').toLowerCase().includes(kw))
                       const uniqueSections = [...new Set(papersForSession.map(p => p.courseOffering?.section).filter(Boolean))].sort()
 
                       // If Mid/Final or no sections exist, skip Level 3
@@ -5265,10 +5323,10 @@ function EditorLoadingFallback() {
                     {/* LEVEL 4: Render individual papers */}
                     {qBankPath.type && qBankPath.session && (() => {
                       const papersForSession = validQBankPapers.filter(
-                        p => getQBankGroupName(p) === qBankPath.type &&
+                        p => getQBankGroupName(p, isSessional) === qBankPath.type &&
                           getQBankSessionName(p) === qBankPath.session
                       )
-                      const isMidOrFinal = ['final', 'mid term', 'midterm', 'mid'].some(kw => (qBankPath.type || '').toLowerCase().includes(kw))
+                      const isMidOrFinal = ['final', 'mid term', 'midterm', 'mid', 'lab final', 'lab mid'].some(kw => (qBankPath.type || '').toLowerCase().includes(kw))
                       const uniqueSections = [...new Set(papersForSession.map(p => p.courseOffering?.section).filter(Boolean))].sort()
                       const shouldShowSections = !isMidOrFinal && uniqueSections.length > 0
 
@@ -5302,14 +5360,14 @@ function EditorLoadingFallback() {
                                   <div className="flex items-center justify-between border-b pb-2">
                                     <div>
                                       <h3 className="text-lg font-bold text-gray-800">{paper.assessment?.name}</h3>
-                                      <p className="text-xs text-gray-400 font-semibold">Course Code: {paper.courseOffering?.course?.courseCode}</p>
+                                      <p className="text-xs text-gray-400 font-semibold">Course Code: {paper.courseOffering?.course?.courseCode || offering?.course?.courseCode}</p>
                                     </div>
                                     <span className="text-xs bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold px-2.5 py-0.5 rounded-full capitalize">
-                                      {paper.isLabPaper ? (paper.componentKey || paper.assessment?.type) : paper.assessment?.type}
+                                      {paper.isLabPaper ? (paper.componentKey === 'midTerm' || paper.componentKey === 'midQuiz' ? 'Lab Mid' : paper.componentKey === 'labFinal' ? 'Lab Final' : paper.componentKey === 'quiz' ? 'Quiz Test' : (paper.componentKey || paper.assessment?.type)) : paper.assessment?.type}
                                     </span>
                                   </div>
                                   <div className="grid grid-cols-2 gap-2 text-xs text-gray-600 font-semibold">
-                                    <div>Teacher: <span className="font-bold text-gray-800">{paper.courseOffering?.teacher?.fullName || 'Department Archive'}</span></div>
+                                    <div>Teacher: <span className="font-bold text-gray-800">{paper.courseOffering?.teacher?.fullName || 'Course Teacher'}</span></div>
                                     <div>Semester: <span className="font-bold text-gray-800">{getQBankSessionName(paper)}</span></div>
                                     {paper.courseOffering?.section && !isMidOrFinal && (
                                       <div>Section: <span className="font-bold text-gray-800">{paper.courseOffering.section}</span></div>

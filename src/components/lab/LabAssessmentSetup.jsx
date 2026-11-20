@@ -19,7 +19,7 @@ const COMPONENT_META = {
   cpe:           { label: 'CPE',                     fullLabel: 'Continuous Performance Evaluation', multiEval: true,  hasQP: true,  icon: ClipboardList,   color: 'indigo',  desc: 'Multi-session rubric-based lab evaluation' },
   labReport:     { label: 'Lab Report',              fullLabel: 'Lab Report',                         multiEval: true,  hasQP: true,  icon: FileText,        color: 'teal',    desc: 'Weekly lab report submission and assessment' },
   labFinal:      { label: 'Lab Final',               fullLabel: 'Lab Final Exam',                     multiEval: false, hasQP: true,  icon: GraduationCap,   color: 'rose',    desc: 'End-of-semester lab practical examination' },
-  midTerm:       { label: 'Mid Term',                fullLabel: 'Mid Term Exam',                      multiEval: false, hasQP: true,  icon: BookOpen,        color: 'orange',  desc: 'Mid-term practical or written examination' },
+  midTerm:       { label: 'Lab Mid',                 fullLabel: 'Lab Mid Exam',                       multiEval: false, hasQP: true,  icon: BookOpen,        color: 'orange',  desc: 'Mid-term practical or written examination' },
   quiz:          { label: 'Quiz Test',               fullLabel: 'Quiz Test',                          multiEval: false, hasQP: true,  icon: HelpCircle,      color: 'amber',   desc: 'Lab quiz or class test evaluation' },
   viva:          { label: 'Viva-Voce',               fullLabel: 'Viva-Voce',                          multiEval: false, hasQP: false, icon: Users,           color: 'purple',  desc: 'Oral examination — teacher evaluation' },
   presentation:  { label: 'Presentation',            fullLabel: 'Presentation',                       multiEval: false, hasQP: true,  icon: Presentation,    color: 'cyan',    desc: 'Lab presentation or oral project defense' },
@@ -395,7 +395,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
         { key: 'cpe',           name: 'CPE',                     maxMarks: 20, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
         { key: 'labReport',     name: 'Lab Report',              maxMarks: 10, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
         { key: 'labFinal',      name: 'Lab Final Exam',          maxMarks: 30, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-        { key: 'midTerm',       name: 'Mid Term Exam',           maxMarks: 20, isEnabled: midQuizWasActive, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+        { key: 'midTerm',       name: 'Lab Mid Exam',           maxMarks: 20, isEnabled: midQuizWasActive, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
         { key: 'quiz',          name: 'Quiz Test',               maxMarks: 20, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
         { key: 'viva',          name: 'Viva-Voce',               maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
         { key: 'presentation',  name: 'Presentation',            maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
@@ -414,7 +414,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
           return { ...c, name: 'Quiz Test', maxMarks: c.maxMarks || 20 }
         }
         if (c.key === 'midTerm') {
-          return { ...c, name: 'Mid Term Exam', maxMarks: c.maxMarks || 20 }
+          return { ...c, name: 'Lab Mid Exam', maxMarks: c.maxMarks || 20 }
         }
         if (['viva', 'presentation', 'attendance', 'assignment', 'projectReport'].includes(c.key)) {
           if (!c.maxMarks || c.maxMarks === 0) {
@@ -494,7 +494,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
     const fakeAssessment = {
       _id:       key + (evalNum ? '_eval' + evalNum : '') + '_' + (offering?._id || 'lab'),
       name:      displayName,
-      type:      key === 'viva' ? 'viva' : key === 'labFinal' ? 'labFinal' : key === 'midQuiz' ? 'midQuiz' : key === 'midTerm' ? 'midTerm' : key === 'quiz' ? 'quiz' : key === 'presentation' ? 'presentation' : key === 'project' ? 'project' : key === 'projectReport' ? 'projectReport' : 'labReport',
+      type:      key === 'cpe' ? 'cpe' : key === 'labReport' ? 'labReport' : key === 'viva' ? 'viva' : key === 'labFinal' ? 'labFinal' : key === 'midQuiz' ? 'midQuiz' : key === 'midTerm' ? 'midTerm' : key === 'quiz' ? 'quiz' : key === 'presentation' ? 'presentation' : key === 'project' ? 'project' : key === 'projectReport' ? 'projectReport' : 'labReport',
       totalMarks: compCfg?.maxMarks || 0,
       maxMarks:   compCfg?.maxMarks || 0,
       // Extra context for LabQuestionPaperEditor
@@ -1220,8 +1220,8 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
     const compCfg  = getComp ? getComp(openQP.key) : null
     const fakeAssessment = {
       _id:       openQP.key + (openQP.evalNum ? '_eval' + openQP.evalNum : '') + '_' + (offering?._id || 'lab'),
-      name:      compMeta.fullLabel + (openQP.evalNum ? ' — Evaluation #' + openQP.evalNum : ''),
-      type:      openQP.key === 'viva' ? 'viva' : openQP.key === 'labFinal' ? 'labFinal' : openQP.key === 'midQuiz' ? 'midQuiz' : openQP.key === 'midTerm' ? 'midTerm' : openQP.key === 'quiz' ? 'quiz' : openQP.key === 'presentation' ? 'presentation' : openQP.key === 'project' ? 'project' : openQP.key === 'projectReport' ? 'projectReport' : 'labReport',
+      name:      openQP.evalNum ? getSessionLabel(openQP.key, openQP.evalNum, true) : compMeta.fullLabel,
+      type:      openQP.key === 'cpe' ? 'cpe' : openQP.key === 'labReport' ? 'labReport' : openQP.key === 'viva' ? 'viva' : openQP.key === 'labFinal' ? 'labFinal' : openQP.key === 'midQuiz' ? 'midQuiz' : openQP.key === 'midTerm' ? 'midTerm' : openQP.key === 'quiz' ? 'quiz' : openQP.key === 'presentation' ? 'presentation' : openQP.key === 'project' ? 'project' : openQP.key === 'projectReport' ? 'projectReport' : 'labReport',
       totalMarks: compCfg?.maxMarks || 0,
       maxMarks:   compCfg?.maxMarks || 0,
       // Extra context for LabQuestionPaperEditor

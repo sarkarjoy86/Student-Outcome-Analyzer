@@ -1876,6 +1876,78 @@ function parseExamPaperStructureFromDom(tableEl) {
   return parts.length > 0 ? parts : null
 }
 
+// ─── Quiz Test Question & Structure Generator Helpers (Border-safe DIV/SPAN layouts) ───
+function makeQuizMcqContent(promptText = '', options = null) {
+  const prompt = promptText || 'Write multiple choice question statement here...'
+  const opts = options || ['(a) Option A', '(b) Option B', '(c) Option C', '(d) Option D']
+  return `
+    <p class="quiz-prompt" style="margin: 0 0 3px 0; font-family: 'Times New Roman', Times, serif; font-size: 11pt; line-height: 1.35;">${prompt}</p>
+    <div class="quiz-mcq-grid" style="display: block; width: 100%; font-family: 'Times New Roman', Times, serif; font-size: 10.5pt; line-height: 1.35; margin-top: 2px;">
+      <span style="display: inline-block; width: 49%; vertical-align: top; box-sizing: border-box; padding-right: 8px; margin-bottom: 2px;">${opts[0]}</span>
+      <span style="display: inline-block; width: 49%; vertical-align: top; box-sizing: border-box; margin-bottom: 2px;">${opts[1]}</span><br/>
+      <span style="display: inline-block; width: 49%; vertical-align: top; box-sizing: border-box; padding-right: 8px;">${opts[2] || '(c) Option C'}</span>
+      <span style="display: inline-block; width: 49%; vertical-align: top; box-sizing: border-box;">${opts[3] || '(d) Option D'}</span>
+    </div>
+  `
+}
+
+function makeQuizTrueFalseContent(promptText = '') {
+  const prompt = promptText || 'Write statement to evaluate as true or false...'
+  return `
+    <div class="quiz-tf-row" style="display: block; width: 100%; font-family: 'Times New Roman', Times, serif; font-size: 11pt; line-height: 1.35; position: relative; clear: both;">
+      <span style="float: right; font-weight: bold; margin-left: 12px; white-space: nowrap; font-size: 10.5pt;">[&nbsp; True &nbsp;/&nbsp; False &nbsp;]</span>
+      <span style="display: block; overflow: hidden;">${prompt}</span>
+      <div style="clear: both;"></div>
+    </div>
+  `
+}
+
+function makeQuizFillInBlanksContent(promptText = '') {
+  const prompt = promptText || 'Write sentence with a blank ____________________ for the student to fill in.'
+  return `<p class="quiz-fib-row" style="margin: 0; font-family: 'Times New Roman', Times, serif; font-size: 11pt; line-height: 1.35;">${prompt}</p>`
+}
+
+function makeQuizShortQuestionContent(promptText = '') {
+  const prompt = promptText || 'Write concise question statement requiring a brief answer.'
+  return `<p class="quiz-short-row" style="margin: 0; font-family: 'Times New Roman', Times, serif; font-size: 11pt; line-height: 1.35;">${prompt}</p>`
+}
+
+function generateQuizRowHtml(type = 'mcq', qNum = 1, marks = 1) {
+  let inner = ''
+  if (type === 'tf') inner = makeQuizTrueFalseContent()
+  else if (type === 'fib') inner = makeQuizFillInBlanksContent()
+  else if (type === 'short') inner = makeQuizShortQuestionContent()
+  else inner = makeQuizMcqContent()
+
+  return `
+    <tr data-quiz-item="${type}">
+      <td class="col-qnum-cell" style="border: 1px solid #000; vertical-align: top; text-align: center; font-weight: bold; padding: 4px 2px; font-size: 11pt; width: 28px;">${qNum}.</td>
+      <td class="col-content-cell" style="border: 1px solid #000; vertical-align: top; padding: 4px 6px; font-size: 11pt;">${inner}</td>
+      <td class="col-marks-cell" style="border: 1px solid #000; vertical-align: top; text-align: center; font-weight: bold; padding: 4px 2px; font-size: 11pt; width: 46px;">[${marks}]</td>
+    </tr>
+  `
+}
+
+function buildCompleteQuizTableHtml(sections = []) {
+  let html = `<table class="e-rte-table obe-paper-structure-table" data-obe-paper-structure="true" style="border-collapse: collapse; width: 100%; table-layout: fixed; font-family: 'Times New Roman', Times, serif; font-size: 11pt; border: 1px solid #000;">`
+  html += `<colgroup><col class="col-qnum" style="width: 28px; max-width: 32px;" /><col class="col-content" style="width: auto;" /><col class="col-marks" style="width: 46px; max-width: 50px;" /></colgroup>`
+  html += `<tbody>`
+
+  let qCounter = 1
+  sections.forEach((sec) => {
+    if (sec.title && sec.title.trim()) {
+      html += `<tr data-obe-row="part-header" class="section-header-row"><td colspan="3" class="col-section-header" style="border: 1px solid #000; text-align: center; font-weight: bold; padding: 5px 6px; background-color: #f8f9fa; font-family: 'Times New Roman', Times, serif; font-size: 11pt; letter-spacing: 1px;">${sec.title.trim()}</td></tr>`
+    }
+    const count = parseInt(sec.count) || 1
+    const marksEach = parseInt(sec.marksEach) || 1
+    for (let c = 0; c < count; c++) {
+      html += generateQuizRowHtml(sec.type || 'mcq', qCounter++, marksEach)
+    }
+  })
+  html += `</tbody></table>`
+  return html
+}
+
 // Helper: Exam Paper Structure Builder — generates professional exam question paper table layout
 // Produces a 4-column table: Q# | Sub-Q | Content Area | Marks [X]
 // Matches BAIUST university exam paper format with proper spacing rows, OR choice rows & [CO->Bloom] tags
@@ -2424,9 +2496,14 @@ export default function QuestionPaperEditor({ assessment, offering, onBack }) {
   const { setIsEditingActive } = useAuth()
   const aType = assessment.type || assessment.assessmentType || ''
   const aName = assessment.name || ''
-  const isMidTerm = aType === 'midTerm' || (aName && aName.toLowerCase().includes('mid'))
-  const isTermFinal = aType === 'final' || aType === 'termFinal' || (aName && aName.toLowerCase().includes('final'))
-  const isOfficialExam = isMidTerm || isTermFinal
+  const labCompKey = assessment?._labContext?.componentKey || ''
+
+  const isLabFinal = labCompKey === 'labFinal' || aType === 'labFinal' || (aName && aName.toLowerCase().includes('lab final'))
+  const isLabMid = labCompKey === 'midQuiz' || labCompKey === 'midTerm' || aType === 'midTerm' || aType === 'midQuiz' || (aName && (aName.toLowerCase().includes('lab mid') || aName.toLowerCase().includes('mid term') || aName.toLowerCase().includes('midterm')))
+  const isQuiz = labCompKey === 'quiz' || aType === 'quiz' || (aName && aName.toLowerCase().includes('quiz'))
+  const isMidTerm = isLabMid || aType === 'midTerm' || (aName && aName.toLowerCase().includes('mid'))
+  const isTermFinal = isLabFinal || aType === 'final' || aType === 'termFinal' || (aName && aName.toLowerCase().includes('final'))
+  const isOfficialExam = isLabFinal || isLabMid || isQuiz || isMidTerm || isTermFinal
   const isCT = !isOfficialExam && (aType === 'ct' || aType === 'classTest' || (aName && (aName.toLowerCase().includes('ct') || aName.toLowerCase().includes('class test'))))
   const isAssignment = aType === 'assignment' || aType === 'assignments' || (aName && aName.toLowerCase().includes('assignment'))
   const isPresentation = aType === 'presentation' || (aName && aName.toLowerCase().includes('presentation'))
@@ -2435,7 +2512,7 @@ export default function QuestionPaperEditor({ assessment, offering, onBack }) {
   const isAttendance = aType === 'attendance' || (aName && aName.toLowerCase().includes('attendance'))
   const isPerformance = aType === 'performance' || (aName && aName.toLowerCase().includes('performance'))
   const isAssignmentOrReport = isAssignment || isPresentation || isProjectReport || isParticipation || isAttendance || isPerformance
-  const isNoParts = isMidTerm || isCT || isAssignmentOrReport || !isTermFinal
+  const isNoParts = isQuiz || isMidTerm || isCT || isAssignmentOrReport || !isTermFinal
 
   const [editorValue, setEditorValue] = useState('')
   const [questions, setQuestions] = useState([])
@@ -7965,17 +8042,24 @@ Equation description: "${aiEquationPrompt}"`
     const courseCode = headerCustom.courseCode || offering.course?.courseCode || ''
     const courseTitle = headerCustom.courseTitle || offering.course?.courseName || ''
     const creditHours = headerCustom.creditHours || offering.course?.creditHours || '3.0'
-    const duration = headerCustom.duration || examDuration || '1 hour 30 Minutes'
-    const fullMarks = headerCustom.fullMarks || assessment.maxMarks || 60
     const semesterName = offering.semester?.semesterName || ''
     const academicYear = offering.academicYear || ''
     const semesterFull = academicYear ? `${semesterName} ${academicYear}` : (semesterName || 'Spring 2026')
-    const aType = assessment.type || ''
+    const aType = assessment.type || assessment.assessmentType || ''
     const aName = assessment.name || ''
+    const labCompKey = assessment?._labContext?.componentKey || ''
 
-    const isMidTerm = aType === 'midTerm' || (aName && aName.toLowerCase().includes('mid'))
-    const isTermFinal = aType === 'final' || (aName && aName.toLowerCase().includes('final'))
-    const isOfficialExam = isMidTerm || isTermFinal
+    const isLabFinal = labCompKey === 'labFinal' || aType === 'labFinal' || (aName && aName.toLowerCase().includes('lab final'))
+    const isLabMid = labCompKey === 'midQuiz' || labCompKey === 'midTerm' || aType === 'midTerm' || aType === 'midQuiz' || (aName && (aName.toLowerCase().includes('lab mid') || aName.toLowerCase().includes('mid term') || aName.toLowerCase().includes('midterm')))
+    const isQuiz = labCompKey === 'quiz' || aType === 'quiz' || (aName && aName.toLowerCase().includes('quiz'))
+    const isMidTerm = isLabMid || aType === 'midTerm' || (aName && aName.toLowerCase().includes('mid'))
+    const isTermFinal = isLabFinal || aType === 'final' || aType === 'termFinal' || (aName && aName.toLowerCase().includes('final'))
+    const isOfficialExam = isLabFinal || isLabMid || isQuiz || isMidTerm || isTermFinal
+
+    const defaultDuration = isQuiz ? '30 Minutes' : isLabFinal ? '3 Hours' : isLabMid ? '1 hour 30 Minutes' : (isMidTerm ? '1 hour 30 Minutes' : '3 Hours')
+    const duration = headerCustom.duration || examDuration || defaultDuration
+    const defaultFullMarks = isQuiz ? 20 : isLabFinal ? 30 : isLabMid ? 20 : 60
+    const fullMarks = headerCustom.fullMarks || assessment.maxMarks || defaultFullMarks
     const isAssignment = aType === 'assignment' || aType === 'assignments' || (aName && aName.toLowerCase().includes('assignment'))
     const isPresentation = aType === 'presentation' || (aName && aName.toLowerCase().includes('presentation'))
     const isProjectReport = aType === 'projectReport' || (aName && aName.toLowerCase().includes('project'))
@@ -8068,11 +8152,20 @@ Equation description: "${aiEquationPrompt}"`
 
     const coNotesHtml = activeCOs.map(c => `<div><strong>${c.code}:</strong> ${c.description}</div>`).join('')
 
-    // Render Authentic BAIUST Official Header for Mid Term & Term Final Exams
+    // Render Authentic BAIUST Official Header for Mid Term, Lab Mid, Lab Final, & Quiz Exams
     if (isOfficialExam) {
-      const defaultTitle = isTermFinal
-        ? `Term Final Examination, ${semesterFull}`
-        : `Mid Term Examination, ${semesterFull}`
+      let defaultTitle = ''
+      if (isQuiz) {
+        defaultTitle = `Quiz Test Examination, ${semesterFull}`
+      } else if (isLabFinal) {
+        defaultTitle = `Lab Final Examination, ${semesterFull}`
+      } else if (isLabMid) {
+        defaultTitle = `Lab Mid Examination, ${semesterFull}`
+      } else if (isTermFinal) {
+        defaultTitle = `Term Final Examination, ${semesterFull}`
+      } else {
+        defaultTitle = `Mid Term Examination, ${semesterFull}`
+      }
       const examTitleStr = headerCustom.examTitle || defaultTitle
 
       // Custom Notes List
@@ -8710,6 +8803,39 @@ Equation description: "${aiEquationPrompt}"`
         max-width: 100% !important;
         min-width: 0 !important;
       }
+
+      /* Quiz Print Safety - Prevent options and True/False from collapsing or border boxes */
+      .quiz-mcq-grid,
+      .quiz-tf-row,
+      .quiz-prompt,
+      .quiz-fib-row,
+      .quiz-short-row {
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+        page-break-inside: avoid !important;
+        break-inside: avoid !important;
+      }
+      td.col-content-cell table.quiz-options-table,
+      td.col-content-cell table.quiz-tf-table,
+      td.col-content-cell table.quiz-borderless-table,
+      .col-content-cell table.quiz-options-table,
+      .col-content-cell table.quiz-tf-table,
+      .col-content-cell table.quiz-borderless-table {
+        border: none !important;
+        width: 100% !important;
+        margin: 2px 0 !important;
+        display: table !important;
+      }
+      td.col-content-cell table.quiz-options-table td,
+      td.col-content-cell table.quiz-tf-table td,
+      td.col-content-cell table.quiz-borderless-table td,
+      .col-content-cell table.quiz-options-table td,
+      .col-content-cell table.quiz-tf-table td,
+      .col-content-cell table.quiz-borderless-table td {
+        border: none !important;
+        padding: 2px 4px !important;
+        background: transparent !important;
+      }
     `
   }
 
@@ -8796,6 +8922,16 @@ Equation description: "${aiEquationPrompt}"`
     for (const table of allTables) {
       // Skip the outer structure table itself — only process nested user tables
       if (table.classList.contains('obe-paper-structure-table') || table.getAttribute('data-obe-paper-structure') === 'true') continue
+
+      if (table.classList.contains('quiz-options-table') || table.classList.contains('quiz-tf-table') || table.classList.contains('quiz-borderless-table')) {
+        table.style.width = '100%'
+        table.style.border = 'none'
+        table.removeAttribute('data-obe-align')
+        table.querySelectorAll('td, th').forEach(cell => {
+          cell.style.border = 'none'
+        })
+        continue
+      }
 
       // --- Table Alignment & Width Handling ---
       const ml = (table.style.marginLeft || '').trim().toLowerCase()
@@ -10001,19 +10137,33 @@ Equation description: "${aiEquationPrompt}"`
     const headerHeightPx = (headerSandbox.offsetHeight || 220) + 15
     sandbox.removeChild(headerSandbox)
 
+    // Detection: Determine if paper table is 3-column (e.g. Quiz or single-task lab exam) or 4-column
+    const is3Col = structureTable ? (!structureTable.querySelector('.col-subq-cell') || structureTable.querySelectorAll('colgroup col').length === 3 || isQuiz) : isQuiz
+
     // Measurement table inside sandbox matching exact print styles
     const measureTable = document.createElement('table')
     measureTable.className = 'obe-paper-structure-table'
     measureTable.style.cssText = 'width:174mm;border-collapse:collapse;table-layout:fixed;'
-    measureTable.innerHTML = `
-      <colgroup>
-        <col style="width:24px;" />
-        <col style="width:20px;" />
-        <col style="width:auto;" />
-        <col style="width:42px;" />
-      </colgroup>
-      <tbody></tbody>
-    `
+    if (is3Col) {
+      measureTable.innerHTML = `
+        <colgroup>
+          <col class="col-qnum" style="width:28px;" />
+          <col class="col-content" style="width:auto;" />
+          <col class="col-marks" style="width:46px;" />
+        </colgroup>
+        <tbody></tbody>
+      `
+    } else {
+      measureTable.innerHTML = `
+        <colgroup>
+          <col style="width:24px;" />
+          <col style="width:20px;" />
+          <col style="width:auto;" />
+          <col style="width:42px;" />
+        </colgroup>
+        <tbody></tbody>
+      `
+    }
     sandbox.appendChild(measureTable)
     const measureTbody = measureTable.querySelector('tbody')
 
@@ -10024,10 +10174,20 @@ Equation description: "${aiEquationPrompt}"`
 
     const renderRowHtml = (rowInfo, blocks, isCont, showMarks) => {
       const qNum = isCont ? '' : (rowInfo.qNum || '')
-      const subQ = isCont ? '' : (rowInfo.subQ || '')
       const marks = showMarks ? (rowInfo.marks || '') : ''
       const contentHtml = blocks.map(b => b.outerHTML).join('')
 
+      if (is3Col) {
+        return `
+          <tr>
+            <td class="col-qnum-cell">${qNum}</td>
+            <td class="col-content-cell">${contentHtml}</td>
+            <td class="col-marks-cell">${marks}</td>
+          </tr>
+        `
+      }
+
+      const subQ = isCont ? '' : (rowInfo.subQ || '')
       return `
         <tr>
           <td class="col-qnum-cell">${qNum}</td>
@@ -10224,17 +10384,31 @@ Equation description: "${aiEquationPrompt}"`
       const topLevelRows = Array.from(structureTable.querySelectorAll(':scope > tbody > tr, :scope > tr'))
 
       const itemsToPack = topLevelRows.map(row => {
-        const isSpecial = !!row.querySelector('td[colspan="4"]') ||
+        const isHeaderCell = !!row.querySelector('td[colspan="4"], td[colspan="3"], td[colspan="2"], td.col-section-header, .col-section-header')
+        const isSpecial = isHeaderCell ||
+                          row.classList.contains('section-header-row') ||
+                          row.getAttribute('data-obe-row') === 'part-header' ||
                           row.getAttribute('data-obe-row') === 'or-separator' ||
                           row.textContent.trim().toUpperCase() === 'OR'
 
         if (isSpecial) {
+          let rowHtml = row.outerHTML
+          if (is3Col && row.querySelector('td[colspan="4"]')) {
+            rowHtml = rowHtml.replace(/colspan="4"/gi, 'colspan="3"')
+          }
           return {
             type: 'header',
             isSpecial: true,
-            html: row.outerHTML,
-            height: measureRowHtml(row.outerHTML)
+            html: rowHtml,
+            height: measureRowHtml(rowHtml)
           }
+        }
+
+        const textOnly = (row.textContent || '').replace(/[\s\u00a0]+/g, '')
+        const hasVisualMedia = !!row.querySelector('img, svg, canvas, pre, table, [data-quiz-item], .quiz-mcq-grid, .quiz-tf-row')
+        if (!textOnly && !hasVisualMedia) {
+          // Skip empty spacer rows that produce empty box borders [ | | ]
+          return null
         }
 
         const qNum = row.querySelector('.col-qnum-cell')?.innerHTML.trim() || ''
@@ -10256,7 +10430,7 @@ Equation description: "${aiEquationPrompt}"`
           html: row.outerHTML,
           height: fullHeight
         }
-      })
+      }).filter(Boolean)
 
       // Fluid Space Allocation & Anti-Orphan Greedy Slicing Loop
       let currentSheetRows = []
@@ -10485,7 +10659,13 @@ Equation description: "${aiEquationPrompt}"`
     const totalPages = sheets.length
 
     // Column definition template for OBE Question Paper structure table
-    const colgroupHtml = `
+    const colgroupHtml = is3Col ? `
+      <colgroup>
+        <col class="col-qnum" style="width:28px;" />
+        <col class="col-content" style="width:auto;" />
+        <col class="col-marks" style="width:46px;" />
+      </colgroup>
+    ` : `
       <colgroup>
         <col class="col-qnum" style="width:24px;" />
         <col class="col-subq" style="width:20px;" />
@@ -12385,7 +12565,129 @@ Return ONLY comma-separated lines. The first line MUST be headers. The following
     setShowPaperStructureModal(true)
   }
 
-  const handleInsertPaperStructure = () => {
+  // ─── Quiz Specific Item Insertion & Structure Handlers ───
+  const [showQuizPresetsModal, setShowQuizPresetsModal] = useState(false)
+  const [quizSelectedPreset, setQuizSelectedPreset] = useState('20mcq')
+  const [customQuizSections, setCustomQuizSections] = useState([
+    { title: 'PART A: MULTIPLE CHOICE QUESTIONS', type: 'mcq', count: 10, marksEach: 1 },
+    { title: 'PART B: TRUE / FALSE', type: 'tf', count: 10, marksEach: 1 }
+  ])
+
+  const handleOpenQuizPresetsModal = () => {
+    setShowQuizPresetsModal(true)
+  }
+
+  const handleApplyQuizPresetStructure = (presetKey = quizSelectedPreset) => {
+    let sections = []
+    if (presetKey === '20mcq') {
+      sections = [
+        { title: 'PART A: MULTIPLE CHOICE QUESTIONS (20 x 1 = 20 Marks)', type: 'mcq', count: 20, marksEach: 1 }
+      ]
+    } else if (presetKey === '10mcq_10tf') {
+      sections = [
+        { title: 'PART A: MULTIPLE CHOICE QUESTIONS (10 x 1 = 10 Marks)', type: 'mcq', count: 10, marksEach: 1 },
+        { title: 'PART B: TRUE / FALSE (10 x 1 = 10 Marks)', type: 'tf', count: 10, marksEach: 1 }
+      ]
+    } else if (presetKey === '10mcq_5short') {
+      sections = [
+        { title: 'PART A: MULTIPLE CHOICE QUESTIONS (10 x 1 = 10 Marks)', type: 'mcq', count: 10, marksEach: 1 },
+        { title: 'PART B: SHORT ANSWER QUESTIONS (5 x 2 = 10 Marks)', type: 'short', count: 5, marksEach: 2 }
+      ]
+    } else if (presetKey === '15mcq_5fib') {
+      sections = [
+        { title: 'PART A: MULTIPLE CHOICE QUESTIONS (15 x 1 = 15 Marks)', type: 'mcq', count: 15, marksEach: 1 },
+        { title: 'PART B: FILL IN THE BLANKS (5 x 1 = 5 Marks)', type: 'fib', count: 5, marksEach: 1 }
+      ]
+    } else if (presetKey === '10mcq_2m') {
+      sections = [
+        { title: 'PART A: MULTIPLE CHOICE QUESTIONS (10 x 2 = 20 Marks)', type: 'mcq', count: 10, marksEach: 2 }
+      ]
+    } else if (presetKey === 'custom') {
+      sections = customQuizSections
+    }
+
+    const tableHtml = buildCompleteQuizTableHtml(sections)
+    if (rteRef.current) {
+      const editor = rteRef.current
+      editor.focusIn()
+      const editArea = editor.contentModule?.getEditPanel ? editor.contentModule.getEditPanel() : null
+      let existingTable = editArea ? editArea.querySelector('table.obe-paper-structure-table, table[data-obe-paper-structure="true"]') : null
+      if (existingTable) {
+        existingTable.outerHTML = tableHtml
+        if (editor.contentModule?.getEditPanel) {
+          const newHtml = editor.contentModule.getEditPanel().innerHTML
+          setEditorValue(newHtml)
+          if (typeof editor.value !== 'undefined') editor.value = newHtml
+        }
+      } else {
+        editor.executeCommand('insertHTML', tableHtml)
+        if (editor.contentModule?.getEditPanel) {
+          const newHtml = editor.contentModule.getEditPanel().innerHTML
+          setEditorValue(newHtml)
+          if (typeof editor.value !== 'undefined') editor.value = newHtml
+        }
+      }
+    }
+    setShowQuizPresetsModal(false)
+    showNotification('Quiz Test paper structure generated successfully!', 'success')
+  }
+
+  const handleInsertQuizItem = (type = 'mcq') => {
+    if (!rteRef.current) return
+    const editor = rteRef.current
+    editor.focusIn()
+
+    const editArea = editor.contentModule?.getEditPanel ? editor.contentModule.getEditPanel() : null
+    const table = editArea ? editArea.querySelector('table.obe-paper-structure-table, table[data-obe-paper-structure="true"]') : null
+
+    let nextQNum = 1
+    if (table) {
+      const qCells = table.querySelectorAll('td.col-qnum-cell')
+      let maxNum = 0
+      qCells.forEach(cell => {
+        const match = (cell.textContent || '').match(/\d+/)
+        if (match) {
+          const n = parseInt(match[0], 10)
+          if (n > maxNum) maxNum = n
+        }
+      })
+      nextQNum = maxNum > 0 ? maxNum + 1 : (qCells.length + 1)
+    }
+
+    const marks = type === 'short' ? 2 : 1
+    const rowHtml = generateQuizRowHtml(type, nextQNum, marks)
+
+    if (table) {
+      const tbody = table.querySelector('tbody') || table
+      tbody.insertAdjacentHTML('beforeend', rowHtml)
+      if (editor.contentModule?.getEditPanel) {
+        const newHtml = editor.contentModule.getEditPanel().innerHTML
+        setEditorValue(newHtml)
+        if (typeof editor.value !== 'undefined') editor.value = newHtml
+      }
+    } else {
+      const fullTable = `
+        <table class="e-rte-table obe-paper-structure-table" data-obe-paper-structure="true" style="border-collapse: collapse; width: 100%; table-layout: fixed; font-family: 'Times New Roman', Times, serif; font-size: 11pt; border: 1px solid #000;">
+          <colgroup>
+            <col class="col-qnum" style="width: 28px; max-width: 32px;" />
+            <col class="col-content" style="width: auto;" />
+            <col class="col-marks" style="width: 46px; max-width: 50px;" />
+          </colgroup>
+          <tbody>
+            ${rowHtml}
+          </tbody>
+        </table>
+      `
+      editor.executeCommand('insertHTML', fullTable)
+      if (editor.contentModule?.getEditPanel) {
+        const newHtml = editor.contentModule.getEditPanel().innerHTML
+        setEditorValue(newHtml)
+        if (typeof editor.value !== 'undefined') editor.value = newHtml
+      }
+    }
+  }
+
+    const handleInsertPaperStructure = () => {
     if (!rteRef.current) return
     const editor = rteRef.current
     editor.focusIn()
@@ -14635,7 +14937,53 @@ Return ONLY comma-separated lines. The first line MUST be headers. The following
           {/* Syncfusion Editor (Inline Normal View) */}
           {!isFullscreen && (
             <div className={`bg-white rounded-2xl shadow-md border border-gray-150 p-4 ${showParagraphMarks ? 'show-paragraph-marks' : ''}`}>
-              <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-4">Question Paper Writer</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider">Question Paper Writer</h3>
+                {isQuiz && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleInsertQuizItem('mcq')}
+                      className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-lg border border-emerald-200 transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                      title="Insert Multiple Choice Question with 4 options"
+                    >
+                      <Plus size={13} strokeWidth={2.5} /> Add MCQ (1M)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleInsertQuizItem('tf')}
+                      className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-lg border border-blue-200 transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                      title="Insert True / False Question"
+                    >
+                      <Plus size={13} strokeWidth={2.5} /> Add True/False (1M)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleInsertQuizItem('fib')}
+                      className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-bold rounded-lg border border-amber-200 transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                      title="Insert Fill in the Blank Question"
+                    >
+                      <Plus size={13} strokeWidth={2.5} /> Add Blank (1M)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleInsertQuizItem('short')}
+                      className="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold rounded-lg border border-purple-200 transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                      title="Insert Short Question"
+                    >
+                      <Plus size={13} strokeWidth={2.5} /> Add Short Q (2M)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleOpenQuizPresetsModal}
+                      className="px-3 py-1.5 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 shadow cursor-pointer"
+                      title="Choose complete 20-mark Quiz template structure"
+                    >
+                      <Grid size={13} strokeWidth={2.5} /> Quiz Paper Presets (20M)
+                    </button>
+                  </div>
+                )}
+              </div>
               <RichTextEditorComponent
                 ref={rteRef}
                 created={onRteCreated}
@@ -14710,9 +15058,8 @@ Return ONLY comma-separated lines. The first line MUST be headers. The following
               {/* Middle Flex Container (CO Mapping + Editor + Similarity Checker) */}
               <div className="flex-1 w-full min-h-0 overflow-hidden flex items-stretch gap-4 p-3 xl:p-4">
                 {/* Left: Question wise CO Mapping Container */}
-                <div className="w-[300px] xl:w-[330px] shrink-0 h-full overflow-hidden">
-                  {renderQuestionCoMappingCard(true)}
-                </div>
+                {/* Left: Question wise CO Mapping omitted for Lab assessments */}
+                {/* Center: Text Editor Container */}
 
                 {/* Center: Text Editor Container */}
                 <div className={`flex-1 min-w-0 bg-white shadow-2xl rounded-sm flex flex-col h-full overflow-hidden ${showParagraphMarks ? 'show-paragraph-marks' : ''}`}>
@@ -14823,40 +15170,11 @@ Return ONLY comma-separated lines. The first line MUST be headers. The following
                   </div>
                 )
               })()}
-              <div>
-                <label className="block font-bold text-gray-600 mb-1">Number of Questions</label>
-                <div className="flex items-center">
-                  <button
-                    type="button"
-                    onClick={() => handleNumQuestionsChange(Math.max(0, Number(numQuestions) - 1))}
-                    disabled={Number(numQuestions) <= 0}
-                    className="px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-black rounded-l-xl border border-r-0 border-gray-300 transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center shrink-0"
-                    title="Decrease number of questions"
-                  >
-                    <Minus size={15} strokeWidth={2.5} />
-                  </button>
-                  <input
-                    type="number"
-                    min="0"
-                    value={numQuestions}
-                    onChange={(e) => handleNumQuestionsChange(e.target.value)}
-                    className="w-full border border-gray-300 py-2 text-center focus:ring-2 focus:ring-green-500 focus:border-transparent outline-none bg-gray-50/50 font-extrabold text-gray-800 text-sm min-w-0"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleNumQuestionsChange(Number(numQuestions) + 1)}
-                    className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-r-xl border border-l-0 border-emerald-600 transition flex items-center justify-center shrink-0"
-                    title="Increase number of questions"
-                  >
-                    <Plus size={15} strokeWidth={2.5} />
-                  </button>
-                </div>
-              </div>
+{/* Number of questions omitted for lab assessments */}
             </div>
           </div>
 
-          {/* Question wise CO Mapping Card */}
-          {renderQuestionCoMappingCard(false)}
+          {/* Question wise CO Mapping Card omitted for lab assessments */}
 
           {/* Reference Notes Card with Integrated Real-time Suggestions (Above Question Similarity Checker) */}
           {renderReferenceNotesCard(false)}
@@ -17574,6 +17892,92 @@ Return ONLY comma-separated lines. The first line MUST be headers. The following
                 <button onClick={handleInsertTable} className="px-5 py-2 bg-gradient-to-r from-emerald-700 via-emerald-800 to-teal-950 hover:from-emerald-600 hover:via-emerald-700 hover:to-teal-900 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md border border-emerald-950/20">
                   <Plus size={16} /> Insert Resizable Table into Question Paper
                 </button>
+              </div>
+            </div>
+          </div>
+        </ModalPortal>
+      )}
+
+      {/* 🎯 Quiz Test Structure Builder Modal */}
+      {showQuizPresetsModal && (
+        <ModalPortal>
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+            <div className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full p-6 border border-gray-100 flex flex-col max-h-[90vh] overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+              <div className="flex items-center justify-between pb-4 border-b border-gray-100 shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
+                    <Grid size={20} />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-black text-gray-800">Quiz Test Paper Structure Builder</h3>
+                    <p className="text-xs text-gray-500 font-medium">Select a 20-mark quiz format or design a custom layout</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowQuizPresetsModal(false)}
+                  className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-xl transition cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="py-4 space-y-3 overflow-y-auto flex-1 custom-scrollbar">
+                {[
+                  { id: '20mcq', title: '20 Multiple Choice Questions (MCQ)', desc: '20 Questions × 1 Mark = 20 Marks', badge: 'Standard 20M' },
+                  { id: '10mcq_10tf', title: '10 MCQs + 10 True / False', desc: '10 MCQs (10M) + 10 True/False (10M) = 20 Marks', badge: 'Popular' },
+                  { id: '10mcq_5short', title: '10 MCQs + 5 Short Questions', desc: '10 MCQs (10M) + 5 Short Qs (10M) = 20 Marks', badge: 'Comprehensive' },
+                  { id: '15mcq_5fib', title: '15 MCQs + 5 Fill in the Blanks', desc: '15 MCQs (15M) + 5 Blanks (5M) = 20 Marks', badge: 'Objective' },
+                  { id: '10mcq_2m', title: '10 Multiple Choice Questions (2M each)', desc: '10 Questions × 2 Marks = 20 Marks', badge: 'In-depth' }
+                ].map(preset => (
+                  <label
+                    key={preset.id}
+                    className={`flex items-start gap-3.5 p-3.5 rounded-2xl border-2 cursor-pointer transition-all ${
+                      quizSelectedPreset === preset.id
+                        ? 'border-emerald-500 bg-emerald-50/60 shadow-xs'
+                        : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50/50'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="quizPreset"
+                      value={preset.id}
+                      checked={quizSelectedPreset === preset.id}
+                      onChange={() => setQuizSelectedPreset(preset.id)}
+                      className="mt-1 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-extrabold text-gray-800 text-sm">{preset.title}</span>
+                        <span className="text-[10px] uppercase font-black px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-700 tracking-wider">
+                          {preset.badge}
+                        </span>
+                      </div>
+                      <p className="text-xs text-gray-500 mt-0.5">{preset.desc}</p>
+                    </div>
+                  </label>
+                ))}
+              </div>
+
+              <div className="pt-4 border-t border-gray-100 flex items-center justify-between shrink-0">
+                <div className="text-xs text-gray-500">
+                  Total Marks: <strong className="text-emerald-600 font-extrabold text-sm">20 / 20</strong>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowQuizPresetsModal(false)}
+                    className="px-4 py-2 border border-gray-200 text-gray-600 text-xs font-bold rounded-xl hover:bg-gray-50 transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleApplyQuizPresetStructure(quizSelectedPreset)}
+                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow-md transition flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Check size={14} strokeWidth={3} /> Apply Quiz Paper Structure
+                  </button>
+                </div>
               </div>
             </div>
           </div>
