@@ -3,7 +3,7 @@ import { apiService } from '../../services/apiService'
 import { 
   Save, Loader2, AlertCircle, CheckCircle2, 
   Columns, Table, Info, AlertTriangle, ChevronsRight, ChevronsLeft,
-  Maximize2, Minimize2
+  Maximize2, Minimize2, Copy
 } from 'lucide-react'
 
 /**
@@ -40,6 +40,7 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
   const [evalCOs, setEvalCOs]               = useState([])
   const [marks, setMarks]                   = useState({})
   const [dbMarks, setDbMarks]               = useState({}) // To restore on discard
+  const [groups, setGroups]                 = useState([])
   const [loading, setLoading]               = useState(true)
   const [saving, setSaving]                 = useState(false)
   const [error, setError]                   = useState('')
@@ -80,13 +81,15 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
     setLoading(true)
     setError('')
     try {
-      const [configData, evalCOData, marksData] = await Promise.all([
+      const [configData, evalCOData, marksData, groupsData] = await Promise.all([
         apiService.getLabConfig(offering._id),
         apiService.getLabEvaluationCO(offering._id),
         apiService.getLabMarks(offering._id),
+        isIDP ? apiService.getLabGroups(offering._id).catch(() => ({ groups: [] })) : Promise.resolve({ groups: [] }),
       ])
 
       setConfig(configData.config)
+      if (groupsData?.groups) setGroups(groupsData.groups)
 
       // Fetch students if not provided via prop
       if (!students || students.length === 0) {
@@ -206,7 +209,62 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
     setMarks(dbMarks)
   }
 
-  const effectiveStudents = (students && students.length > 0) ? students : localStudents
+  // Lookup map: studentId -> assigned group
+  const studentGroupMap = useMemo(() => {
+    const map = {}
+    groups.forEach(g => {
+      ;(g.students || []).forEach(st => {
+        const id = String(st._id || st.id || st)
+        map[id] = g
+      })
+    })
+    return map
+  }, [groups])
+
+  const rawEffectiveStudents = (students && students.length > 0) ? students : localStudents
+
+  // IDP sorting: group number first (G1, G2...), then Roll ID
+  const effectiveStudents = useMemo(() => {
+    if (!rawEffectiveStudents || rawEffectiveStudents.length === 0) return []
+    if (!isIDP || groups.length === 0) {
+      return [...rawEffectiveStudents].sort((a, b) =>
+        String(a.id || a.studentId || '').localeCompare(String(b.id || b.studentId || ''))
+      )
+    }
+
+    return [...rawEffectiveStudents].sort((a, b) => {
+      const gA = studentGroupMap[String(a._id || a.id || a.studentId)]
+      const gB = studentGroupMap[String(b._id || b.id || b.studentId)]
+
+      const numA = gA ? gA.groupNumber : 9999
+      const numB = gB ? gB.groupNumber : 9999
+
+      if (numA !== numB) return numA - numB
+      return String(a.id || a.studentId || '').localeCompare(String(b.id || b.studentId || ''))
+    })
+  }, [rawEffectiveStudents, isIDP, groups, studentGroupMap])
+
+  // Copy marks to all group members (convenience helper for IDP project presentations)
+  const handleCopyToGroup = (sourceSid, group) => {
+    if (!group || !group.students || group.students.length <= 1) return
+    const sourceMarks = marks[sourceSid]
+    if (!sourceMarks) return
+
+    setMarks(prev => {
+      const updated = { ...prev }
+      group.students.forEach(st => {
+        const targetSid = String(st._id || st.id || st)
+        if (targetSid !== String(sourceSid)) {
+          updated[targetSid] = JSON.parse(JSON.stringify(sourceMarks))
+        }
+      })
+      persistDraft(updated)
+      return updated
+    })
+
+    setSuccess(`Marks copied to all members of ${group.groupName}!`)
+    setTimeout(() => setSuccess(''), 3000)
+  }
 
   const getCompConfig = () => config?.components?.find(c => c.key === componentKey)
 
@@ -596,13 +654,20 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
           <thead className="sticky top-0 z-30">
             {/* TIER 1 Header Row: Session Groups */}
             <tr className="bg-green-50/90 text-green-950 border-b-2 border-green-800 font-bold text-xs">
+              {/* Group No (For IDP) */}
+              {isIDP && (
+                <th className="px-2 py-2.5 border border-green-300 sticky left-0 bg-green-50 z-40 w-[70px] min-w-[70px] text-center font-bold text-green-950">
+                  Group No
+                </th>
+              )}
+
               {/* Roll ID (Compact w-[130px]) */}
-              <th className="px-3 py-2.5 border border-green-300 sticky left-0 bg-green-50 z-40 w-[130px] min-w-[125px] max-w-[135px] font-bold text-green-950">
+              <th className={`px-3 py-2.5 border border-green-300 sticky ${isIDP ? 'left-[70px]' : 'left-0'} bg-green-50 z-40 w-[130px] min-w-[125px] max-w-[135px] font-bold text-green-950`}>
                 Roll ID
               </th>
 
               {/* Student Name (Compact w-[180px]) */}
-              <th className="px-3 py-2.5 border border-green-300 sticky left-[130px] bg-green-50 z-40 w-[180px] min-w-[165px] max-w-[200px] truncate font-bold text-green-950 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.15)]">
+              <th className={`px-3 py-2.5 border border-green-300 sticky ${isIDP ? 'left-[200px]' : 'left-[130px]'} bg-green-50 z-40 w-[180px] min-w-[165px] max-w-[200px] truncate font-bold text-green-950 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.15)]`}>
                 Student Name
               </th>
 
@@ -697,8 +762,11 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
             {/* TIER 2 Header Row: Rubric Sub-Criteria Row (Only rendered in Rubric Breakdown Mode) */}
             {isRubric && viewMode === 'rubric' && (
               <tr className="bg-emerald-50/70 text-emerald-950 border-b border-green-800 text-[10px] font-bold">
-                <th className="border border-green-300 sticky left-0 bg-emerald-50 z-40"></th>
-                <th className="border border-green-300 sticky left-[130px] bg-emerald-50 z-40 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.15)]"></th>
+                {isIDP && (
+                  <th className="border border-green-300 sticky left-0 bg-emerald-50 z-40 w-[70px] min-w-[70px]"></th>
+                )}
+                <th className={`border border-green-300 sticky ${isIDP ? 'left-[70px]' : 'left-0'} bg-emerald-50 z-40`}></th>
+                <th className={`border border-green-300 sticky ${isIDP ? 'left-[200px]' : 'left-[130px]'} bg-emerald-50 z-40 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.15)]`}></th>
 
                 {activeEvalNums.map(n => {
                   const criteria = getCriteriaForEval(n)
@@ -763,13 +831,42 @@ export default function LabCPEEntry({ offering, students = [], componentKey = 'c
 
               return (
                 <tr key={sid} className="hover:bg-emerald-50/40 transition-colors border-b border-gray-200 group">
+                  {/* Group No (For IDP) */}
+                  {isIDP && (
+                    <td className="px-1.5 py-2 border border-gray-200 font-bold text-gray-900 sticky left-0 bg-white group-hover:bg-emerald-50/50 z-20 text-center text-xs w-[70px] min-w-[70px] whitespace-nowrap">
+                      {(() => {
+                        const grp = studentGroupMap[String(sid)]
+                        if (!grp) return <span className="text-gray-400 font-normal text-[11px]">—</span>
+                        const hasTeammates = (grp.students || []).length > 1
+
+                        return (
+                          <div className="flex items-center justify-center gap-1">
+                            <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300">
+                              {grp.groupName}
+                            </span>
+                            {hasTeammates && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopyToGroup(sid, grp)}
+                                title={`Copy this student's marks to all members of ${grp.groupName}`}
+                                className="p-0.5 rounded text-gray-400 hover:text-emerald-700 hover:bg-emerald-100 transition-colors cursor-pointer"
+                              >
+                                <Copy size={11} />
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })()}
+                    </td>
+                  )}
+
                   {/* Roll ID */}
-                  <td className="px-3 py-2 border border-gray-200 font-bold text-gray-900 sticky left-0 bg-white group-hover:bg-emerald-50/50 z-20 text-xs">
+                  <td className={`px-3 py-2 border border-gray-200 font-bold text-gray-900 sticky ${isIDP ? 'left-[70px]' : 'left-0'} bg-white group-hover:bg-emerald-50/50 z-20 text-xs`}>
                     {roll}
                   </td>
 
                   {/* Student Name */}
-                  <td className="px-3 py-2 border border-gray-200 font-medium text-gray-800 sticky left-[130px] bg-white group-hover:bg-emerald-50/50 z-20 truncate text-xs shadow-[2px_0_5px_-2px_rgba(0,0,0,0.15)]">
+                  <td className={`px-3 py-2 border border-gray-200 font-medium text-gray-800 sticky ${isIDP ? 'left-[200px]' : 'left-[130px]'} bg-white group-hover:bg-emerald-50/50 z-20 truncate text-xs shadow-[2px_0_5px_-2px_rgba(0,0,0,0.15)]`}>
                     {name}
                   </td>
 

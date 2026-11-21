@@ -5,6 +5,7 @@ import {
   Loader2, AlertCircle, FileDown, Maximize2, Minimize2, 
   Users, Table, Columns
 } from 'lucide-react'
+import { IDP_PROJECT_PROPOSAL_CRITERIA, IDP_TERM_FINAL_PRESENTATION_CRITERIA } from './LabAssessmentSetup'
 
 /**
  * LabStudentTable — Comprehensive student marks overview for Sessional / Lab courses
@@ -22,9 +23,16 @@ import {
  * 4. Export to Excel (.xlsx) and Fullscreen view
  */
 export default function LabStudentTable({ offering, students = [], dbCourseOutcomes = [] }) {
+  const isIDP = Boolean(
+    (offering?.course?.courseCode || '').replace(/\s+/g, '').toUpperCase() === 'CSE301' ||
+    (offering?.course?.courseName || '').toLowerCase().includes('integrated design project') ||
+    (offering?.course?.courseTitle || '').toLowerCase().includes('integrated design project')
+  )
+
   const [config, setConfig]                 = useState(null)
   const [evalCOs, setEvalCOs]               = useState([])
   const [marksData, setMarksData]           = useState([])
+  const [groups, setGroups]                 = useState([])
   const [localStudents, setLocalStudents]   = useState([])
   const [loading, setLoading]               = useState(true)
   const [error, setError]                   = useState('')
@@ -39,15 +47,17 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
     setLoading(true)
     setError('')
     try {
-      const [configRes, evalCORes, marksRes] = await Promise.all([
+      const [configRes, evalCORes, marksRes, groupsRes] = await Promise.all([
         apiService.getLabConfig(offering._id),
         apiService.getLabEvaluationCO(offering._id),
         apiService.getLabMarks(offering._id),
+        isIDP ? apiService.getLabGroups(offering._id).catch(() => ({ groups: [] })) : Promise.resolve({ groups: [] }),
       ])
 
       setConfig(configRes.config)
       setEvalCOs(evalCORes.mappings || [])
       setMarksData(marksRes.marks || [])
+      if (groupsRes?.groups) setGroups(groupsRes.groups)
 
       if (!students || students.length === 0) {
         try {
@@ -66,7 +76,40 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
     }
   }
 
-  const effectiveStudents = (students && students.length > 0) ? students : localStudents
+  // Lookup map: studentId -> assigned group
+  const studentGroupMap = useMemo(() => {
+    const map = {}
+    groups.forEach(g => {
+      ;(g.students || []).forEach(st => {
+        const id = String(st._id || st.id || st)
+        map[id] = g
+      })
+    })
+    return map
+  }, [groups])
+
+  const rawEffectiveStudents = (students && students.length > 0) ? students : localStudents
+
+  // For IDP courses: sort students by Group (G1, G2...), then by Roll ID
+  const effectiveStudents = useMemo(() => {
+    if (!rawEffectiveStudents || rawEffectiveStudents.length === 0) return []
+    if (!isIDP || groups.length === 0) {
+      return [...rawEffectiveStudents].sort((a, b) =>
+        String(a.id || a.studentId || '').localeCompare(String(b.id || b.studentId || ''))
+      )
+    }
+
+    return [...rawEffectiveStudents].sort((a, b) => {
+      const gA = studentGroupMap[String(a._id || a.id || a.studentId)]
+      const gB = studentGroupMap[String(b._id || b.id || b.studentId)]
+
+      const numA = gA ? gA.groupNumber : 9999
+      const numB = gB ? gB.groupNumber : 9999
+
+      if (numA !== numB) return numA - numB
+      return String(a.id || a.studentId || '').localeCompare(String(b.id || b.studentId || ''))
+    })
+  }, [rawEffectiveStudents, isIDP, groups, studentGroupMap])
 
   // Standard OBE Grade & GP Helper
   const getGradeAndGP = (percentage) => {
@@ -145,6 +188,56 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
 
     config.components.forEach(comp => {
       if (!comp.isEnabled) return
+
+      if (isIDP && ['cpe', 'labReport'].includes(comp.key)) {
+        // IDP Mode: Direct Criterion Columns + Total (as requested by user)
+        const defaultCrit = comp.key === 'cpe' ? IDP_PROJECT_PROPOSAL_CRITERIA : IDP_TERM_FINAL_PRESENTATION_CRITERIA
+        const criteria = (comp.rubricCriteria && comp.rubricCriteria.length > 0)
+          ? comp.rubricCriteria
+          : defaultCrit
+
+        const cols = criteria.map((crit, ci) => ({
+          id: `${comp.key}_1_crit_${ci}`,
+          critName: crit.name,
+          shortName: crit.name,
+          label: `${crit.name} (${crit.maxScore || crit.weight})`,
+          maxScore: crit.maxScore || crit.weight,
+          co: crit.co || '',
+          weight: crit.weight,
+          isCriterion: true,
+          evalNum: 1,
+          compKey: comp.key
+        }))
+
+        // Component Total Column
+        cols.push({
+          id: `${comp.key}_component_total`,
+          label: comp.key === 'cpe' ? 'Proposal Total' : 'Presentation Total',
+          maxScore: comp.maxMarks || 50,
+          isCriterion: false,
+          isComponentTotal: true,
+          evalNum: 1,
+          compKey: comp.key
+        })
+
+        struct.push({
+          key: comp.key,
+          name: comp.key === 'cpe' ? 'Project Proposal' : 'Term Final Presentation',
+          maxMarks: comp.maxMarks || 50,
+          isMultiEval: true,
+          isIDPDirect: true,
+          sessions: [{
+            evalNum: 1,
+            title: comp.key === 'cpe' ? 'Project Proposal' : 'Term Final Presentation',
+            co: '',
+            perEvalMax: comp.maxMarks || 50,
+            isRubricView: true,
+            criteria,
+            cols
+          }]
+        })
+        return
+      }
 
       const isMultiEval = ['cpe', 'labReport'].includes(comp.key)
 
@@ -307,6 +400,38 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
         scores[comp.key] = {}
 
         if (comp.isMultiEval) {
+          if (comp.isIDPDirect) {
+            // IDP Direct processing: Proposal or Presentation
+            const ev = cs?.evaluationScores?.[0]
+            const isAbsent = ev?.isAbsent || false
+            const evTotal = (!isAbsent && ev) ? (ev.totalScore || 0) : 0
+            const compTotal = (cs?.scaledScore !== undefined && cs?.scaledScore !== null) ? cs.scaledScore : evTotal
+
+            comp.sessions[0].cols.forEach(col => {
+              if (col.isComponentTotal) {
+                colMarks[col.id] = compTotal
+                colTotals[col.id] = (colTotals[col.id] || 0) + compTotal
+                colCounts[col.id] = (colCounts[col.id] || 0) + 1
+                return
+              }
+
+              const csEntry = ev?.criterionScores?.find(c => c.criterionName === col.critName)
+              const scoreVal = (!isAbsent && csEntry) ? (Number(csEntry.score) || 0) : 0
+              colMarks[col.id] = scoreVal
+              colTotals[col.id] = (colTotals[col.id] || 0) + scoreVal
+              colCounts[col.id] = (colCounts[col.id] || 0) + 1
+            })
+
+            scores[comp.key][1] = {
+              isMerged: false,
+              totalScore: compTotal,
+              scaledScore: compTotal
+            }
+
+            totalCalculatedMark += compTotal
+            return
+          }
+
           // Calculate student's average across active evaluations
           let compAvg = cs?.scaledScore
           if (compAvg === undefined || compAvg === null) {
@@ -388,10 +513,15 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
       const pct = Math.min(100, Math.round(finalTotal))
       const { grade, gp } = getGradeAndGP(pct)
 
+      const studentIdKey = String(student._id || student.id || student.studentId || '')
+      const grp = studentGroupMap[studentIdKey]
+
       rows.push({
         sid,
         roll,
         name,
+        groupName: grp?.groupName || (isIDP ? '—' : ''),
+        groupNumber: grp?.groupNumber || 9999,
         colMarks,
         scores,
         totalMark: finalTotal,
@@ -454,8 +584,8 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
     })
   }
 
-  // Check if Detailed Rubric mode is active with criteria sub-columns
-  const hasRubricSubCols = tableStructure.some(c => c.sessions.some(s => s.isRubricView))
+  // Check if Detailed Rubric mode is active with criteria sub-columns (disabled for IDP since IDP directly shows criteria)
+  const hasRubricSubCols = !isIDP && tableStructure.some(c => c.sessions.some(s => s.isRubricView))
 
   if (loading) {
     return (
@@ -484,10 +614,10 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
             {/* TIER 1: Parent Components Header */}
             <tr className="bg-gradient-to-r from-emerald-900 via-green-800 to-emerald-900 text-white text-xs uppercase font-bold tracking-wider shadow-sm">
               <th
-                colSpan={2}
-                className="px-3.5 py-3 border border-emerald-950 sticky left-0 bg-emerald-950 z-40 text-left font-bold w-[305px] min-w-[305px]"
+                colSpan={isIDP ? 3 : 2}
+                className={`px-3.5 py-3 border border-emerald-950 sticky left-0 bg-emerald-950 z-40 text-left font-bold ${isIDP ? 'w-[375px] min-w-[375px]' : 'w-[305px] min-w-[305px]'}`}
               >
-                Student Info
+                {isIDP ? 'Group & Student Info' : 'Student Info'}
               </th>
 
               {tableStructure.map(comp => {
@@ -531,7 +661,7 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
             {/* In Detailed Rubric View: Intermediate Session Header Row */}
             {hasRubricSubCols && (
               <tr className="bg-emerald-100/90 text-emerald-950 border-b border-green-800 font-bold text-xs">
-                <th colSpan={2} className="border border-green-300 sticky left-0 bg-emerald-100 z-40"></th>
+                <th colSpan={isIDP ? 3 : 2} className="border border-green-300 sticky left-0 bg-emerald-100 z-40"></th>
                 {tableStructure.map(comp =>
                   (comp.sessions || []).map(sess => (
                     <th
@@ -552,10 +682,15 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
 
             {/* TIER 2: Column Headers Row (Theory Layout: Title, CO, Max Marks) */}
             <tr className="bg-green-50/90 text-green-950 border-b-2 border-green-800 font-bold text-xs">
-              <th className="px-3 py-2.5 border border-green-300 sticky left-0 bg-green-50 z-40 w-[135px] min-w-[135px] font-bold text-green-950">
+              {isIDP && (
+                <th className="px-2 py-2.5 border border-green-300 sticky left-0 bg-green-50 z-40 w-[70px] min-w-[70px] text-center font-bold text-green-950">
+                  Group No
+                </th>
+              )}
+              <th className={`px-3 py-2.5 border border-green-300 sticky ${isIDP ? 'left-[70px]' : 'left-0'} bg-green-50 z-40 w-[135px] min-w-[135px] font-bold text-green-950`}>
                 Roll ID
               </th>
-              <th className="px-3 py-2.5 border border-green-300 sticky left-[135px] bg-green-50 z-40 w-[170px] min-w-[170px] truncate font-bold text-green-950 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.15)]">
+              <th className={`px-3 py-2.5 border border-green-300 sticky ${isIDP ? 'left-[205px]' : 'left-[135px]'} bg-green-50 z-40 w-[170px] min-w-[170px] truncate font-bold text-green-950 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.15)]`}>
                 Student Name
               </th>
 
@@ -563,6 +698,46 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
                 (comp.sessions || []).map(sess =>
                   (sess.cols || []).map(col => {
                     const widthClass = getColWidthClass(comp.key, sess.isRubricView && col.isCriterion)
+
+                    if (isIDP && col.isCriterion) {
+                      return (
+                        <th
+                          key={col.id}
+                          className="px-2 py-2 border border-green-300 w-[115px] min-w-[105px] max-w-[130px] text-center bg-green-50/90"
+                        >
+                          <div 
+                            className="text-[10px] font-bold text-green-950 tracking-tight leading-snug line-clamp-2 max-h-[30px]" 
+                            title={col.critName}
+                          >
+                            {col.critName}
+                          </div>
+                          {col.co && (
+                            <span className="inline-block mt-0.5 px-1.5 py-0.2 bg-emerald-100 text-emerald-800 border border-emerald-300 rounded font-black text-[9px]">
+                              {col.co}
+                            </span>
+                          )}
+                          <div className="text-[9px] font-semibold text-gray-500 mt-0.5">
+                            Max: {col.maxScore}
+                          </div>
+                        </th>
+                      )
+                    }
+
+                    if (isIDP && col.isComponentTotal) {
+                      return (
+                        <th
+                          key={col.id}
+                          className="px-2 py-2.5 border border-green-300 w-[80px] min-w-[75px] text-center bg-emerald-100/90 text-emerald-950 font-black"
+                        >
+                          <div className="text-xs font-black tracking-tight whitespace-nowrap text-emerald-950">
+                            Total
+                          </div>
+                          <div className="text-[9px] font-semibold text-emerald-800 mt-0.5">
+                            Max: {col.maxScore}
+                          </div>
+                        </th>
+                      )
+                    }
 
                     if (sess.isRubricView && col.isCriterion) {
                       // Compact Rubric Sub-Column (shrunk to ~72px)
@@ -643,14 +818,27 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
                   key={sr.sid}
                   className="group transition-colors duration-150 hover:bg-emerald-50/40"
                 >
+                  {/* Sticky Group No (For IDP courses like CSE 301) */}
+                  {isIDP && (
+                    <td className="px-2 py-2 border border-gray-200 font-bold sticky left-0 bg-white group-hover:bg-[#ecfdf5] transition-colors duration-150 z-20 text-center text-xs w-[70px] min-w-[70px] whitespace-nowrap">
+                      {sr.groupName && sr.groupName !== '—' ? (
+                        <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300">
+                          {sr.groupName}
+                        </span>
+                      ) : (
+                        <span className="text-gray-400 font-normal text-[11px]">—</span>
+                      )}
+                    </td>
+                  )}
+
                   {/* Sticky Roll ID */}
-                  <td className="px-3 py-2 border border-gray-200 font-bold sticky left-0 bg-white group-hover:bg-[#ecfdf5] transition-colors duration-150 z-20 text-gray-900 text-xs w-[135px] min-w-[135px] whitespace-nowrap">
+                  <td className={`px-3 py-2 border border-gray-200 font-bold sticky ${isIDP ? 'left-[70px]' : 'left-0'} bg-white group-hover:bg-[#ecfdf5] transition-colors duration-150 z-20 text-gray-900 text-xs w-[135px] min-w-[135px] whitespace-nowrap`}>
                     {sr.roll}
                   </td>
 
                   {/* Sticky Student Name */}
                   <td
-                    className="px-3 py-2 border border-gray-200 font-semibold text-gray-800 sticky left-[135px] bg-white group-hover:bg-[#ecfdf5] transition-colors duration-150 z-20 w-[170px] min-w-[170px] truncate shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] text-xs"
+                    className={`px-3 py-2 border border-gray-200 font-semibold text-gray-800 sticky ${isIDP ? 'left-[205px]' : 'left-[135px]'} bg-white group-hover:bg-[#ecfdf5] transition-colors duration-150 z-20 w-[170px] min-w-[170px] truncate shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] text-xs`}
                     title={sr.name}
                   >
                     {sr.name}
@@ -723,8 +911,8 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
             {/* CLASS AVERAGE ROW */}
             <tr className="bg-green-100/90 font-bold text-green-950 border-t-2 border-green-800">
               <td
-                colSpan={2}
-                className="px-3 py-2.5 border border-green-300 font-bold sticky left-0 bg-green-100 text-green-950 z-20 text-xs w-[305px] min-w-[305px]"
+                colSpan={isIDP ? 3 : 2}
+                className={`px-3 py-2.5 border border-green-300 font-bold sticky left-0 bg-green-100 text-green-950 z-20 text-xs ${isIDP ? 'w-[375px] min-w-[375px]' : 'w-[305px] min-w-[305px]'}`}
               >
                 Class Average
               </td>
@@ -785,35 +973,37 @@ export default function LabStudentTable({ offering, students = [], dbCourseOutco
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {/* View Mode Switcher: 2 Clean Buttons (Auto removed) */}
-            <div className="flex items-center bg-gray-100 p-0.5 rounded-xl border border-gray-200 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setViewMode('merged')}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  viewMode === 'merged' 
-                    ? 'bg-white text-emerald-900 shadow-xs font-black' 
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
-                title="Merged view: Shows one clean column per session (matching Theory)"
-              >
-                <Table size={13} />
-                <span>Merged Total</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('rubric')}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  viewMode === 'rubric' 
-                    ? 'bg-white text-emerald-900 shadow-xs font-black' 
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
-                title="Detailed Rubric view: Shows compact sub-criteria columns (auto-merges if unified)"
-              >
-                <Columns size={13} />
-                <span>Detailed Rubric</span>
-              </button>
-            </div>
+            {/* View Mode Switcher: Hidden for IDP since IDP directly shows full criteria columns */}
+            {!isIDP && (
+              <div className="flex items-center bg-gray-100 p-0.5 rounded-xl border border-gray-200 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('merged')}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
+                    viewMode === 'merged' 
+                      ? 'bg-white text-emerald-900 shadow-xs font-black' 
+                      : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                  title="Merged view: Shows one clean column per session (matching Theory)"
+                >
+                  <Table size={13} />
+                  <span>Merged Total</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('rubric')}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
+                    viewMode === 'rubric' 
+                      ? 'bg-white text-emerald-900 shadow-xs font-black' 
+                      : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                  title="Detailed Rubric view: Shows compact sub-criteria columns (auto-merges if unified)"
+                >
+                  <Columns size={13} />
+                  <span>Detailed Rubric</span>
+                </button>
+              </div>
+            )}
 
             {/* Export to Excel Button */}
             <button

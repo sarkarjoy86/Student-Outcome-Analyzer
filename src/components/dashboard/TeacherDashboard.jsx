@@ -51,7 +51,8 @@ import {
   ArrowRightLeft,
   Presentation,
   HelpCircle,
-  FileSpreadsheet
+  FileSpreadsheet,
+  FolderGit2
 } from 'lucide-react'
 import ErrorBoundary from '../ErrorBoundary'
 export const preloadQuestionPaperEditor = () => {
@@ -75,6 +76,7 @@ export const preloadAllTabChunks = () => {
     import('../lab/LabOtherMarksEntry').catch(() => {})
     import('../lab/LabMarksheet').catch(() => {})
     import('../lab/LabStudentTable').catch(() => {})
+    import('../lab/ProjectGroupManagement').catch(() => {})
     import('../marks/QuestionPaperEditor').catch(() => {})
     import('../lab/LabQuestionPaperEditor').catch(() => {})
   })
@@ -106,6 +108,7 @@ const LabReportEntry = lazy(() => import('../lab/LabReportEntry'))
 const LabOtherMarksEntry = lazy(() => import('../lab/LabOtherMarksEntry'))
 const LabMarksheet = lazy(() => import('../lab/LabMarksheet'))
 const LabStudentTable = lazy(() => import('../lab/LabStudentTable'))
+const ProjectGroupManagement = lazy(() => import('../lab/ProjectGroupManagement'))
 import { calculateAllAttainments } from '../../utils/comprehensiveCalculations'
 import ReferenceNotesModal from './ReferenceNotesModal'
 import { getNotesStatus, getNormalizedCourseKey, getCachedNotesStatus } from '../../services/notesApi'
@@ -317,6 +320,21 @@ const getTargetCTName = (extraAsmt, standardCTs = []) => {
   return 'CT-2'
 }
 
+const sanitizeActivityMsg = (msg, isIDPCheck) => {
+  if (!msg || typeof msg !== 'string') return msg || 'Activity recorded'
+  if (!isIDPCheck) return msg
+  return msg
+    .replace(/\bCPE\s*\([^\)]*Evaluation[^\)]*\)/gi, 'Project Proposal')
+    .replace(/\bLab\s*Report\s*\([^\)]*Report[^\)]*\)/gi, 'Term Final Presentation')
+    .replace(/\bCPE\b/gi, 'Project Proposal')
+    .replace(/\bLab\s*Report\b/gi, 'Term Final Presentation')
+    .replace(/\s*\(Evaluation\s*\d+\)/gi, '')
+    .replace(/\s*\(Report\s*\d+\)/gi, '')
+    .replace(/\bEvaluation\s*\d+\b/gi, 'Project Proposal')
+    .replace(/\bReport\s*\d+\b/gi, 'Term Final Presentation')
+    .trim()
+}
+
 export default function TeacherDashboard({ offering: propOffering, onBackToDashboard, user }) {
   const { setIsEditingActive } = useAuth()
   const [offering, setOffering] = useState(propOffering)
@@ -382,7 +400,7 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
           else if (diffHours > 0) relativeTime = `${diffHours} hour${diffHours > 1 ? 's' : ''} ago`
           else if (diffMins > 0) relativeTime = `${diffMins} min${diffMins > 1 ? 's' : ''} ago`
 
-          const message = act.description || act.msg || act.action || 'Activity recorded'
+          const message = sanitizeActivityMsg(act.description || act.msg || act.action || 'Activity recorded', isIDP)
           return {
             ...act,
             _id: actId,
@@ -1197,8 +1215,8 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
         }
 
         const compDisplayNames = {
-          cpe: 'Continuous Performance Evaluation (CPE)',
-          labReport: 'Lab Report',
+          cpe: isIDP ? 'Project Proposal' : 'Continuous Performance Evaluation (CPE)',
+          labReport: isIDP ? 'Term Final Presentation' : 'Lab Report',
           labFinal: 'Lab Final Exam',
           midTerm: 'Mid Term Exam',
           quiz: 'Quiz Test',
@@ -1230,9 +1248,11 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
                 type: 'assessment_missing',
                 id: `lab_active_sessions_missing_${comp.key}`,
                 priority: 2,
-                title: `Configure Sessions: ${compName}`,
-                text: `${compName} has no active sessions. Please activate at least one session in Lab Assessments.`,
-                actionLabel: 'Configure Sessions',
+                title: isIDP ? `Configure Assessment: ${compName}` : `Configure Sessions: ${compName}`,
+                text: isIDP
+                  ? `${compName} has no active assessment setup. Please check Project Setup.`
+                  : `${compName} has no active sessions. Please activate at least one session in Lab Assessments.`,
+                actionLabel: isIDP ? 'Project Setup' : 'Configure Sessions',
                 actionTab: 'labSetup'
               })
             } else {
@@ -1240,8 +1260,8 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
                 const evalNum = session.evaluationNumber
                 const sessionLabel = comp.key === 'cpe' ? `Evaluation ${evalNum < 10 ? '0' + evalNum : evalNum}` : `Report ${evalNum < 10 ? '0' + evalNum : evalNum}`
 
-                // Check CO Mapping
-                if (!session.co || session.co.trim() === '' || session.co.includes('Select CO')) {
+                // Check CO Mapping: only for standard sessional courses (IDP maps COs at the rubric criteria level)
+                if (!isIDP && (!session.co || session.co.trim() === '' || session.co.includes('Select CO'))) {
                   list.push({
                     type: 'mapping',
                     id: `lab_co_missing_${comp.key}_session_${evalNum}`,
@@ -1278,12 +1298,20 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
                   })
 
                   if (enteredCount < sessionalStudents.length) {
+                    const itemTitle = isIDP
+                      ? `Pending Marks: ${comp.key === 'cpe' ? 'Project Proposal' : 'Term Final Presentation'}`
+                      : `Pending Marks: ${comp.key === 'cpe' ? 'CPE' : 'Lab Report'} (${sessionLabel})`
+
+                    const itemText = isIDP
+                      ? `Marks for ${comp.key === 'cpe' ? 'Project Proposal' : 'Term Final Presentation'} are not fully entered. (${enteredCount}/${sessionalStudents.length} student marks recorded)`
+                      : `Marks for ${comp.key === 'cpe' ? 'CPE' : 'Lab Report'} (${sessionLabel}) are not fully entered. (${enteredCount}/${sessionalStudents.length} student marks recorded)`
+
                     list.push({
                       type: 'marks',
                       id: `lab_marks_pending_${comp.key}_session_${evalNum}`,
                       priority: 1, // High Priority
-                      title: `Pending Marks: ${comp.key === 'cpe' ? 'CPE' : 'Lab Report'} (${sessionLabel})`,
-                      text: `Marks for ${comp.key === 'cpe' ? 'CPE' : 'Lab Report'} (${sessionLabel}) are not fully entered. (${enteredCount}/${sessionalStudents.length} student marks recorded)`,
+                      title: itemTitle,
+                      text: itemText,
                       actionLabel: 'Enter Marks',
                       actionTab: comp.key === 'cpe' ? 'labCPE' : 'labReport',
                       actionSessionNum: evalNum
@@ -1860,7 +1888,7 @@ export default function TeacherDashboard({ offering: propOffering, onBackToDashb
             relativeTime = `${diffMins} min${diffMins > 1 ? 's' : ''} ago`
           }
 
-          const message = act.description || act.msg || act.action || 'Activity recorded'
+          const message = sanitizeActivityMsg(act.description || act.msg || act.action || 'Activity recorded', isIDP)
           return {
             ...act,
             _id: actId,
@@ -2982,6 +3010,7 @@ function EditorLoadingFallback() {
         const idpTabs = [
           { id: 'overview', label: 'Course Overview', icon: BookOpen },
           { id: 'coMapping', label: 'CO-PO Mapping', icon: Network },
+          { id: 'projectGroups', label: 'Project Groups', icon: FolderGit2 },
           { id: 'students', label: 'Student Table', icon: Users },
           { id: 'labSetup', label: 'Project Setup', icon: FlaskConical },
           { id: 'labCPE', label: 'Project Proposal', icon: PenLine },
@@ -3292,8 +3321,8 @@ function EditorLoadingFallback() {
                         )
                       }
                       const compLabels = {
-                        cpe: 'CPE',
-                        labReport: 'Lab Report',
+                        cpe: isIDP ? 'Project Proposal' : 'CPE',
+                        labReport: isIDP ? 'Term Final Presentation' : 'Lab Report',
                         labFinal: 'Lab Final',
                         midTerm: 'Mid Term',
                         quiz: 'Quiz Test',
@@ -3400,6 +3429,7 @@ function EditorLoadingFallback() {
 
                       // Helper to get formatted duration / deadline
                       const getComponentDurationOrDeadline = (comp) => {
+                        if (isIDP) return 'N/A'
                         if (['cpe', 'labReport'].includes(comp.key)) {
                           const sessions = (labEvalCOs || []).filter(e => e.componentKey === comp.key && e.date)
                           if (sessions.length === 0) return 'N/A'
@@ -3460,6 +3490,7 @@ function EditorLoadingFallback() {
 
                       // Helper to get active session count
                       const getComponentSessions = (comp) => {
+                        if (isIDP) return 1
                         if (['cpe', 'labReport'].includes(comp.key)) {
                           const activeCount = (labEvalCOs || []).filter(e => e.componentKey === comp.key && e.isActive).length
                           return activeCount
@@ -3803,7 +3834,7 @@ function EditorLoadingFallback() {
                                             <span className="absolute -left-[19px] top-[5px] h-1.5 w-1.5 rounded-full bg-emerald-500" />
                                             
                                             <div className="text-gray-700 font-medium break-words">
-                                              {act.msg || act.description || act.action || 'Activity recorded'}
+                                              {sanitizeActivityMsg(act.msg || act.description || act.action || 'Activity recorded', isIDP)}
                                             </div>
                                             
                                             <div className="text-[9px] text-gray-400 mt-0.5 font-semibold flex items-center gap-1">
@@ -7093,6 +7124,21 @@ function EditorLoadingFallback() {
           )}
 
           {/* LAB TABS -- only for sessional courses */}
+          {activeTab === 'projectGroups' && (
+            <Suspense fallback={
+              <div className="bg-white rounded-2xl shadow-md border p-12 flex flex-col items-center justify-center gap-4">
+                <Loader2 className="animate-spin text-emerald-700" size={36} />
+                <p className="text-gray-500 font-semibold">Loading Project Groups...</p>
+              </div>
+            }>
+              <ProjectGroupManagement
+                offering={offering}
+                students={students}
+                onGroupsUpdated={refreshDashboardData}
+              />
+            </Suspense>
+          )}
+
           {activeTab === 'labSetup' && (
             <Suspense fallback={
               <div className="bg-white rounded-2xl shadow-md border p-12 flex flex-col items-center justify-center gap-4">

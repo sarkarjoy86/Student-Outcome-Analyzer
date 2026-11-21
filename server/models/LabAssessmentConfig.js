@@ -52,6 +52,9 @@ const componentSchema = new mongoose.Schema({
   // Completion status: marked by teacher when multi-session evaluation is fully concluded
   isCompleted: { type: Boolean, default: false },
 
+  // When this component was first enabled/created
+  createdAt: { type: Date, default: null },
+
   // Optional date for component (e.g. exam date)
   date: { type: String, trim: true, default: '' }
 }, { _id: false })

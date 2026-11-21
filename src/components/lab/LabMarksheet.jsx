@@ -48,6 +48,8 @@ export default function LabMarksheet({ offering }) {
   )
 
   const [data, setData]             = useState(null)
+  const [groups, setGroups]         = useState([])
+  const [localStudents, setLocalStudents] = useState([])
   const [loading, setLoading]       = useState(true)
   const [error, setError]           = useState('')
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -60,8 +62,27 @@ export default function LabMarksheet({ offering }) {
     setLoading(true)
     setError('')
     try {
-      const res = await apiService.getLabMarksheet(offering._id)
-      setData(res)
+      const [res, groupsRes, stuRes] = await Promise.all([
+        apiService.getLabMarksheet(offering._id),
+        isIDP ? apiService.getLabGroups(offering._id).catch(() => ({ groups: [] })) : Promise.resolve({ groups: [] }),
+        apiService.getTeacherStudents(offering._id).catch(() => ({ students: [] }))
+      ])
+
+      let markData = res
+      if (!markData?.config) {
+        try {
+          const cfgRes = await apiService.getLabConfig(offering._id)
+          if (cfgRes?.config) {
+            markData = { ...res, config: cfgRes.config }
+          }
+        } catch (e) {
+          console.warn('Fallback config fetch error:', e)
+        }
+      }
+
+      setData(markData)
+      if (groupsRes?.groups) setGroups(groupsRes.groups)
+      if (stuRes?.students) setLocalStudents(stuRes.students)
     } catch (err) {
       setError(err.message || 'Failed to load marksheet')
     } finally {
@@ -77,14 +98,43 @@ export default function LabMarksheet({ offering }) {
     const marks = data.marks || []
     const enabled = (config.components || []).filter(c => c.isEnabled)
 
+    // Lookup student ID -> group
+    const studentGroupMap = {}
+    groups.forEach(g => {
+      ;(g.students || []).forEach(st => {
+        const id = String(st._id || st.id || st)
+        studentGroupMap[id] = g
+      })
+    })
+
     const studentMap = {}
+
+    // 1. Populate enrolled students first
+    localStudents.forEach(st => {
+      const sid = String(st._id || st.id || st.studentId)
+      const grp = studentGroupMap[sid]
+      studentMap[sid] = {
+        name: st.name || st.studentName || 'Unknown',
+        roll: st.id || st.studentId || sid,
+        groupName: grp?.groupName || '',
+        componentScores: {},
+        totalMark: 0
+      }
+    })
+
+    // 2. Overlay student marks from DB
     marks.forEach(m => {
       const student = m.student
-      const sid = student?._id || student?.studentId || m.student
-      studentMap[sid] = { 
-        name: student?.name || 'Unknown', 
-        roll: student?.studentId || sid, 
-        componentScores: {} 
+      const sid = String(student?._id || student?.studentId || m.student)
+      const grp = studentGroupMap[sid] || studentGroupMap[String(student?._id)] || studentGroupMap[String(student?.studentId)]
+      if (!studentMap[sid]) {
+        studentMap[sid] = { 
+          name: student?.name || 'Unknown', 
+          roll: student?.studentId || sid, 
+          groupName: grp?.groupName || '',
+          componentScores: {},
+          totalMark: 0
+        }
       }
       ;(m.componentScores || []).forEach(cs => {
         studentMap[sid].componentScores[cs.componentKey] = cs.scaledScore || 0
@@ -218,7 +268,7 @@ export default function LabMarksheet({ offering }) {
                   className="px-3 py-2 border border-green-300 text-center bg-green-50/90 min-w-[95px]"
                 >
                   <div className="text-xs font-bold text-green-950 tracking-tight whitespace-nowrap">
-                    {isIDP ? comp.name : (COMPONENT_LABELS[comp.key] || comp.name)}
+                    {isIDP ? (comp.key === 'cpe' ? 'Project Proposal' : comp.key === 'labReport' ? 'Term Final Presentation' : comp.name) : (COMPONENT_LABELS[comp.key] || comp.name)}
                   </div>
                   {comp.co && (
                     <div className="text-[10px] font-semibold text-green-700 leading-tight">
@@ -264,7 +314,14 @@ export default function LabMarksheet({ offering }) {
                     className="px-3 py-2 border border-gray-200 font-semibold text-gray-800 sticky left-[120px] bg-white group-hover:bg-[#ecfdf5] transition-colors duration-150 z-20 w-[160px] min-w-[160px] truncate shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] text-xs"
                     title={s.name}
                   >
-                    {s.name}
+                    <div className="flex items-center gap-1.5 truncate">
+                      {isIDP && s.groupName && (
+                        <span className="inline-flex items-center justify-center px-1.5 py-0.2 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300 shrink-0">
+                          {s.groupName}
+                        </span>
+                      )}
+                      <span className="truncate">{s.name}</span>
+                    </div>
                   </td>
 
                   {/* Component Marks */}

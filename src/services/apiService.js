@@ -1530,4 +1530,41 @@ export const apiService = {
     });
     return handleResponse(res);
   },
+
+  /** Project Groups (Integrated Design Project / CSE 301) */
+  async getLabGroups(offeringId) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/groups`);
+    return handleResponse(res);
+  },
+
+  async createLabGroup(offeringId, data) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/groups`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    return handleResponse(res);
+  },
+
+  async updateLabGroup(offeringId, groupId, data) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/groups/${groupId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+    return handleResponse(res);
+  },
+
+  async deleteLabGroup(offeringId, groupId) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/groups/${groupId}`, {
+      method: 'DELETE',
+    });
+    return handleResponse(res);
+  },
+
+  async autoPartitionLabGroups(offeringId, groupSize, studentIds) {
+    const res = await fetchWithDefaults(`${API_BASE}/api/lab/${offeringId}/groups/auto-partition`, {
+      method: 'POST',
+      body: JSON.stringify({ groupSize, studentIds }),
+    });
+    return handleResponse(res);
+  },
 };

@@ -7,6 +7,7 @@ import LabEvaluationCO from '../models/LabEvaluationCO.js'
 import LabStudentMarks from '../models/LabStudentMarks.js'
 import { recomputeLabMarks } from '../utils/labScoring.js'
 import LabQuestionPaper from '../models/LabQuestionPaper.js'
+import ProjectGroup from '../models/ProjectGroup.js'
 import { recalculateAttainments } from './teacherRoutes.js'
 import { logActivity } from '../utils/activityLogger.js'
 
@@ -76,8 +77,8 @@ router.get('/lab/:offeringId/config', requireAuth, async (req, res) => {
         config = {
           courseOffering: offeringId,
           components: [
-            { key: 'cpe',           name: 'Project Proposal',        maxMarks: 50, isEnabled: true,  numEvaluations: 1, scoringMode: 'rubric', rubricCriteria: IDP_PROJECT_PROPOSAL_CRITERIA },
-            { key: 'labReport',     name: 'Term Final Presentation', maxMarks: 50, isEnabled: true,  numEvaluations: 1, scoringMode: 'rubric', rubricCriteria: IDP_TERM_FINAL_PRESENTATION_CRITERIA },
+            { key: 'cpe',           name: 'Project Proposal',        maxMarks: 50, isEnabled: true,  numEvaluations: 1, scoringMode: 'rubric', rubricCriteria: IDP_PROJECT_PROPOSAL_CRITERIA, createdAt: new Date() },
+            { key: 'labReport',     name: 'Term Final Presentation', maxMarks: 50, isEnabled: true,  numEvaluations: 1, scoringMode: 'rubric', rubricCriteria: IDP_TERM_FINAL_PRESENTATION_CRITERIA, createdAt: new Date() },
             { key: 'labFinal',      name: 'Lab Final Exam',          maxMarks: 30, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
             { key: 'midTerm',       name: 'Mid Term Exam',           maxMarks: 20, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
             { key: 'quiz',          name: 'Quiz Test',               maxMarks: 20, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
@@ -98,14 +99,14 @@ router.get('/lab/:offeringId/config', requireAuth, async (req, res) => {
         config = {
           courseOffering: offeringId,
           components: [
-            { key: 'cpe',           name: 'CPE',                     maxMarks: 20, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
-            { key: 'labReport',     name: 'Lab Report',              maxMarks: 10, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [] },
-            { key: 'labFinal',      name: 'Lab Final Exam',          maxMarks: 30, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-            { key: 'midTerm',       name: 'Mid Term Exam',           maxMarks: 20, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'cpe',           name: 'CPE',                     maxMarks: 20, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [], createdAt: new Date() },
+            { key: 'labReport',     name: 'Lab Report',              maxMarks: 10, isEnabled: true,  numEvaluations: 10, scoringMode: 'unified', rubricCriteria: [], createdAt: new Date() },
+            { key: 'labFinal',      name: 'Lab Final Exam',          maxMarks: 30, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [], createdAt: new Date() },
+            { key: 'midTerm',       name: 'Mid Term Exam',           maxMarks: 20, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [], createdAt: new Date() },
             { key: 'quiz',          name: 'Quiz Test',               maxMarks: 20, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-            { key: 'viva',          name: 'Viva-Voce',               maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'viva',          name: 'Viva-Voce',               maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [], createdAt: new Date() },
             { key: 'presentation',  name: 'Presentation',            maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
-            { key: 'attendance',    name: 'Attendance',              maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'attendance',    name: 'Attendance',              maxMarks: 10, isEnabled: true,  numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [], createdAt: new Date() },
             { key: 'assignment',    name: 'Assignment',              maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
             { key: 'project',       name: 'Project / Thesis',        maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
             { key: 'projectReport', name: 'Project / Thesis Report', maxMarks: 10, isEnabled: false, numEvaluations: 1,  scoringMode: 'unified', rubricCriteria: [] },
@@ -874,9 +875,10 @@ router.post('/lab/:offeringId/marks/:componentKey', requireAuth, async (req, res
     // Recalculate CO/PO attainments automatically
     recalculateAttainments(offeringId).catch(err => console.error('[Lab Attainment Calc Error]:', err))
     // Log activity
+    const isIDP = isIDPOffering(offering)
     const compDisplayNames = {
-      cpe: 'CPE',
-      labReport: 'Lab Report',
+      cpe: isIDP ? 'Project Proposal' : 'CPE',
+      labReport: isIDP ? 'Term Final Presentation' : 'Lab Report',
       labFinal: 'Lab Final',
       midTerm: 'Mid Term',
       quiz: 'Quiz',
@@ -903,9 +905,9 @@ router.post('/lab/:offeringId/marks/:componentKey', requireAuth, async (req, res
 router.get('/lab/:offeringId/marksheet', requireAuth, async (req, res) => {
   try {
     const { offeringId } = req.params
-    await verifyOfferingAccess(offeringId, req.user._id)
+    const offering = await verifyOfferingAccess(offeringId, req.user._id)
 
-    const [config, marks, evalCOs] = await Promise.all([
+    let [config, marks, evalCOs] = await Promise.all([
       LabAssessmentConfig.findOne({ courseOffering: offeringId }).lean(),
       LabStudentMarks.find({ courseOffering: offeringId })
         .populate('student', 'studentId name')
@@ -914,7 +916,37 @@ router.get('/lab/:offeringId/marksheet', requireAuth, async (req, res) => {
     ])
 
     if (!config) {
-      return res.json({ success: true, config: null, marks: [], evalCOs: [] })
+      const isIDP = isIDPOffering(offering)
+      if (isIDP) {
+        config = {
+          courseOffering: offeringId,
+          components: [
+            { key: 'cpe',           name: 'Project Proposal',        maxMarks: 50, isEnabled: true,  numEvaluations: 1, scoringMode: 'rubric', rubricCriteria: IDP_PROJECT_PROPOSAL_CRITERIA },
+            { key: 'labReport',     name: 'Term Final Presentation', maxMarks: 50, isEnabled: true,  numEvaluations: 1, scoringMode: 'rubric', rubricCriteria: IDP_TERM_FINAL_PRESENTATION_CRITERIA },
+            { key: 'labFinal',      name: 'Lab Final Exam',          maxMarks: 30, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'midTerm',       name: 'Mid Term Exam',           maxMarks: 20, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'quiz',          name: 'Quiz Test',               maxMarks: 20, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'viva',          name: 'Viva-Voce',               maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'presentation',  name: 'Presentation',            maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'attendance',    name: 'Attendance',              maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'assignment',    name: 'Assignment',              maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'project',       name: 'Project / Thesis',        maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+            { key: 'projectReport', name: 'Project / Thesis Report', maxMarks: 10, isEnabled: false, numEvaluations: 1, scoringMode: 'unified', rubricCriteria: [] },
+          ],
+          totalMarks: 100,
+          isFinalized: false,
+          _isDefault: true,
+          _isIDP: true
+        }
+      } else {
+        config = {
+          courseOffering: offeringId,
+          components: DEFAULT_LAB_COMPONENTS,
+          totalMarks: 100,
+          isFinalized: false,
+          _isDefault: true
+        }
+      }
     }
 
     res.json({ success: true, config, marks, evalCOs })
@@ -1229,6 +1261,203 @@ router.get('/lab/:offeringId/student-co-data', requireAuth, async (req, res) => 
     })
 
     res.json({ success: true, studentCOs, studentPOs })
+  } catch (err) {
+    res.status(err.status || 500).json({ success: false, message: err.message })
+  }
+})
+
+// ════════════════════════════════════════════════════════════════════════════
+// PROJECT GROUP ROUTES (FOR INTEGRATED DESIGN PROJECT / CSE 301)
+// ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * GET /api/lab/:offeringId/groups
+ * Fetch all project groups for an offering
+ */
+router.get('/lab/:offeringId/groups', requireAuth, async (req, res) => {
+  try {
+    const { offeringId } = req.params
+    await verifyOfferingAccess(offeringId, req.user._id)
+
+    const groups = await ProjectGroup.find({ courseOffering: offeringId })
+      .populate('students', 'studentId studentName name email')
+      .sort({ groupNumber: 1 })
+      .lean()
+
+    res.json({ success: true, groups })
+  } catch (err) {
+    res.status(err.status || 500).json({ success: false, message: err.message })
+  }
+})
+
+/**
+ * POST /api/lab/:offeringId/groups
+ * Create a new project group
+ */
+router.post('/lab/:offeringId/groups', requireAuth, async (req, res) => {
+  try {
+    const { offeringId } = req.params
+    await verifyOfferingAccess(offeringId, req.user._id)
+
+    const { groupName, groupNumber: reqNum, projectTitle, studentIds = [] } = req.body
+
+    // Determine group number
+    let groupNumber = reqNum
+    if (!groupNumber) {
+      const highestGroup = await ProjectGroup.findOne({ courseOffering: offeringId })
+        .sort({ groupNumber: -1 })
+        .lean()
+      groupNumber = (highestGroup?.groupNumber || 0) + 1
+    }
+
+    const finalGroupName = groupName?.trim() || `G${groupNumber}`
+
+    // Remove studentIds from any other existing groups in this offering to maintain strict consistency
+    if (studentIds.length > 0) {
+      await ProjectGroup.updateMany(
+        { courseOffering: offeringId },
+        { $pull: { students: { $in: studentIds } } }
+      )
+    }
+
+    const newGroup = await ProjectGroup.create({
+      courseOffering: offeringId,
+      groupNumber,
+      groupName: finalGroupName,
+      projectTitle: projectTitle?.trim() || '',
+      students: studentIds
+    })
+
+    const populatedGroup = await ProjectGroup.findById(newGroup._id)
+      .populate('students', 'studentId studentName name email')
+      .lean()
+
+    logActivity(offeringId, req.user._id, 'Project Group Created', `Created group ${finalGroupName} with ${studentIds.length} student(s)`).catch(() => {})
+
+    const allGroups = await ProjectGroup.find({ courseOffering: offeringId })
+      .populate('students', 'studentId studentName name email')
+      .sort({ groupNumber: 1 })
+      .lean()
+
+    res.status(201).json({ success: true, group: populatedGroup, groups: allGroups })
+  } catch (err) {
+    res.status(err.status || 500).json({ success: false, message: err.message })
+  }
+})
+
+/**
+ * PUT /api/lab/:offeringId/groups/:groupId
+ * Update an existing group
+ */
+router.put('/lab/:offeringId/groups/:groupId', requireAuth, async (req, res) => {
+  try {
+    const { offeringId, groupId } = req.params
+    await verifyOfferingAccess(offeringId, req.user._id)
+
+    const { groupName, groupNumber, projectTitle, studentIds } = req.body
+
+    const group = await ProjectGroup.findOne({ _id: groupId, courseOffering: offeringId })
+    if (!group) {
+      return res.status(404).json({ success: false, message: 'Group not found' })
+    }
+
+    if (groupName !== undefined) group.groupName = groupName.trim() || group.groupName
+    if (groupNumber !== undefined) group.groupNumber = Number(groupNumber) || group.groupNumber
+    if (projectTitle !== undefined) group.projectTitle = projectTitle.trim()
+
+    if (studentIds !== undefined && Array.isArray(studentIds)) {
+      // Remove these studentIds from other groups in this offering
+      await ProjectGroup.updateMany(
+        { courseOffering: offeringId, _id: { $ne: groupId } },
+        { $pull: { students: { $in: studentIds } } }
+      )
+      group.students = studentIds
+    }
+
+    await group.save()
+
+    const updatedGroup = await ProjectGroup.findById(groupId)
+      .populate('students', 'studentId studentName name email')
+      .lean()
+
+    const allGroups = await ProjectGroup.find({ courseOffering: offeringId })
+      .populate('students', 'studentId studentName name email')
+      .sort({ groupNumber: 1 })
+      .lean()
+
+    res.json({ success: true, group: updatedGroup, groups: allGroups })
+  } catch (err) {
+    res.status(err.status || 500).json({ success: false, message: err.message })
+  }
+})
+
+/**
+ * DELETE /api/lab/:offeringId/groups/:groupId
+ * Delete a group
+ */
+router.delete('/lab/:offeringId/groups/:groupId', requireAuth, async (req, res) => {
+  try {
+    const { offeringId, groupId } = req.params
+    await verifyOfferingAccess(offeringId, req.user._id)
+
+    const group = await ProjectGroup.findOneAndDelete({ _id: groupId, courseOffering: offeringId })
+    if (!group) {
+      return res.status(404).json({ success: false, message: 'Group not found' })
+    }
+
+    logActivity(offeringId, req.user._id, 'Project Group Deleted', `Deleted group ${group.groupName}`).catch(() => {})
+
+    const allGroups = await ProjectGroup.find({ courseOffering: offeringId })
+      .populate('students', 'studentId studentName name email')
+      .sort({ groupNumber: 1 })
+      .lean()
+
+    res.json({ success: true, message: 'Group deleted successfully', groups: allGroups })
+  } catch (err) {
+    res.status(err.status || 500).json({ success: false, message: err.message })
+  }
+})
+
+/**
+ * POST /api/lab/:offeringId/groups/auto-partition
+ * Helper to auto-partition students into groups of size N
+ */
+router.post('/lab/:offeringId/groups/auto-partition', requireAuth, async (req, res) => {
+  try {
+    const { offeringId } = req.params
+    await verifyOfferingAccess(offeringId, req.user._id)
+
+    const { groupSize = 3, studentIds = [] } = req.body
+    const parsedSize = Math.max(1, Math.min(10, parseInt(groupSize, 10) || 3))
+
+    // Clear existing groups for this offering if regenerating
+    await ProjectGroup.deleteMany({ courseOffering: offeringId })
+
+    const totalStudents = studentIds.length
+    const createdGroups = []
+    let currentGroupNumber = 1
+
+    for (let i = 0; i < totalStudents; i += parsedSize) {
+      const slice = studentIds.slice(i, i + parsedSize)
+      const group = await ProjectGroup.create({
+        courseOffering: offeringId,
+        groupNumber: currentGroupNumber,
+        groupName: `G${currentGroupNumber}`,
+        projectTitle: '',
+        students: slice
+      })
+      createdGroups.push(group)
+      currentGroupNumber++
+    }
+
+    const allGroups = await ProjectGroup.find({ courseOffering: offeringId })
+      .populate('students', 'studentId studentName name email')
+      .sort({ groupNumber: 1 })
+      .lean()
+
+    logActivity(offeringId, req.user._id, 'Project Groups Auto-Partitioned', `Partitioned ${totalStudents} students into ${allGroups.length} groups of size ~${parsedSize}`).catch(() => {})
+
+    res.json({ success: true, groups: allGroups })
   } catch (err) {
     res.status(err.status || 500).json({ success: false, message: err.message })
   }

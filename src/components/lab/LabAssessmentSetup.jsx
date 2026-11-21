@@ -647,7 +647,19 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
     }
 
     clearError()
-    updateComp(key, 'isEnabled', true)
+    setConfig(prev => ({
+      ...prev,
+      components: (prev.components || []).map(c => {
+        if (c.key === key) {
+          return {
+            ...c,
+            isEnabled: true,
+            createdAt: c.createdAt || new Date().toISOString()
+          }
+        }
+        return c
+      })
+    }))
   }
 
   const handleConfirmDisableComp = async () => {
@@ -923,7 +935,14 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
     })
     try {
       if (config?.components) {
-        await apiService.saveLabConfig(offering._id, { components: config.components, totalMarks: 100 })
+        const componentsToSave = (config.components || []).map(c => {
+        if (c.isEnabled && !c.createdAt) {
+          return { ...c, createdAt: new Date().toISOString() }
+        }
+        return c
+      })
+
+      await apiService.saveLabConfig(offering._id, { components: componentsToSave, totalMarks: 100 })
       }
       const res = await apiService.saveLabEvaluationCO(offering._id, nextEvalCOs)
       if (res?.mappings) setEvalCOs(res.mappings)
@@ -962,7 +981,14 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
     })
     try {
       if (config?.components) {
-        await apiService.saveLabConfig(offering._id, { components: config.components, totalMarks: 100 })
+        const componentsToSave = (config.components || []).map(c => {
+        if (c.isEnabled && !c.createdAt) {
+          return { ...c, createdAt: new Date().toISOString() }
+        }
+        return c
+      })
+
+      await apiService.saveLabConfig(offering._id, { components: componentsToSave, totalMarks: 100 })
       }
       const res = await apiService.saveLabEvaluationCO(offering._id, nextEvalCOs)
       if (res?.mappings) setEvalCOs(res.mappings)
@@ -1252,7 +1278,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
 
       // Verification for multi-eval components (CPE and Lab Report)
       for (const comp of (config.components || [])) {
-        if (comp.isEnabled && ['cpe', 'labReport'].includes(comp.key)) {
+        if (!isIDP && comp.isEnabled && ['cpe', 'labReport'].includes(comp.key)) {
           const numEvals = Number(comp.numEvaluations) || 0
           const activeCount = Array.from({ length: numEvals }, (_, i) => i + 1)
             .filter(n => getEvalCO(comp.key, n).isActive === true).length
@@ -1278,7 +1304,14 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
         return true
       })
 
-      await apiService.saveLabConfig(offering._id, { components: config.components, totalMarks: 100 })
+      const componentsToSave = (config.components || []).map(c => {
+        if (c.isEnabled && !c.createdAt) {
+          return { ...c, createdAt: new Date().toISOString() }
+        }
+        return c
+      })
+
+      await apiService.saveLabConfig(offering._id, { components: componentsToSave, totalMarks: 100 })
       await apiService.saveLabEvaluationCO(offering._id, validEvalCOs)
       setSuccess('Lab assessment config saved!'); setTimeout(() => setSuccess(''), 3000)
       if (onConfigSaved) onConfigSaved()
@@ -1424,12 +1457,21 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className={'font-extrabold text-sm ' + (comp.isEnabled ? cls.text : 'text-gray-400')}>{meta.fullLabel}</span>
-                      {meta.multiEval && comp.isEnabled && (
+                      <span className={'font-extrabold text-sm ' + (comp.isEnabled ? cls.text : 'text-gray-400')}>
+                        {isIDP ? (key === 'cpe' ? 'Project Proposal' : key === 'labReport' ? 'Term Final Presentation' : meta.fullLabel) : meta.fullLabel}
+                      </span>
+                      {meta.multiEval && comp.isEnabled && !isIDP && (
                         <span className={'text-[10px] font-bold px-1.5 py-0.5 rounded-full ' + cls.badgeBg + ' ' + cls.text}>Multi-Eval</span>
                       )}
+                      {isIDP && comp.isEnabled && (
+                        <span className={'text-[10px] font-bold px-1.5 py-0.5 rounded-full ' + cls.badgeBg + ' ' + cls.text}>Project Module</span>
+                      )}
                     </div>
-                    <p className="text-[11px] text-gray-500 mt-0.5 truncate">{meta.desc}</p>
+                    <p className="text-[11px] text-gray-500 mt-0.5 truncate">
+                      {isIDP
+                        ? (key === 'cpe' ? 'Project proposal, methodology, literature review & preliminary assessment' : key === 'labReport' ? 'Project prototype, implementation, evaluation & final presentation' : meta.desc)
+                        : meta.desc}
+                    </p>
                   </div>
                 </div>
                 <div className="flex items-center">
@@ -1470,7 +1512,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                       />
                     </div>
 
-                    {meta.multiEval && (
+                    {meta.multiEval && !isIDP && (
                       (() => {
                         const activeCount = Array.from({ length: numEvals }, (_, i) => i + 1)
                           .filter(n => getEvalCO(key, n).isActive === true).length
@@ -1514,7 +1556,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                       })()
                     )}
 
-                    {meta.multiEval && (
+                    {meta.multiEval && !isIDP && (
                       <div className="flex items-center gap-1.5 shrink-0">
                         <label className="text-xs text-gray-500 font-semibold whitespace-nowrap" title="Default Course Outcome for sessions">Probable CO</label>
                         <select
@@ -1608,10 +1650,24 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                       )}
                       {(comp.rubricCriteria || []).map((cr, ci) => (
                         <div key={ci} className="flex items-center gap-2 bg-white rounded-lg p-2 border border-gray-100 shadow-2xs">
-                          {cr.co && (
-                            <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-300 rounded font-extrabold text-[11px] shrink-0">
-                              {cr.co}
-                            </span>
+                          {isIDP ? (
+                            <select
+                              value={cr.co || ''}
+                              onChange={e => updateRubricCrit(key, ci, 'co', e.target.value)}
+                              className="px-2 py-1 bg-emerald-50 text-emerald-800 border border-emerald-300 rounded font-black text-xs focus:outline-none focus:ring-1 focus:ring-emerald-400 shrink-0 cursor-pointer"
+                              title="Select Course Outcome (CO1 - CO12)"
+                            >
+                              <option value="">CO?</option>
+                              {availableCOs.map(co => (
+                                <option key={co} value={co}>{co}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            cr.co && (
+                              <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-300 rounded font-extrabold text-[11px] shrink-0">
+                                {cr.co}
+                              </span>
+                            )
                           )}
                           <input type="text" value={cr.name} placeholder="Criterion"
                             onChange={e => updateRubricCrit(key, ci, 'name', e.target.value)}
@@ -1643,11 +1699,13 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                     )}
                     {meta.multiEval && (
                       <>
-                        <button onClick={() => handleOpenModal(key)}
-                          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border border-gray-200 text-gray-700 bg-gray-50 hover:bg-gray-100 transition-colors cursor-pointer">
-                          <Calendar size={13}/>
-                          {key === 'cpe' ? 'Evaluation Details' : 'Report Details'}
-                        </button>
+                        {!isIDP && (
+                          <button onClick={() => handleOpenModal(key)}
+                            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border border-gray-200 text-gray-700 bg-gray-50 hover:bg-gray-100 transition-colors cursor-pointer">
+                            <Calendar size={13}/>
+                            {key === 'cpe' ? 'Evaluation Details' : 'Report Details'}
+                          </button>
+                        )}
 
                         <label className={'flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-all cursor-pointer text-xs font-bold select-none ' + (comp.isCompleted ? 'bg-emerald-50 text-emerald-800 border-emerald-300 shadow-2xs' : 'bg-gray-50 text-gray-500 border-gray-200 hover:bg-gray-100')}>
                           <input
@@ -1655,7 +1713,7 @@ export default function LabAssessmentSetup({ offering, students = [], dbCourseOu
                             checked={Boolean(comp.isCompleted)}
                             onChange={e => {
                               const willCheck = e.target.checked
-                              if (willCheck) {
+                              if (willCheck && !isIDP) {
                                 const activeCount = Array.from({ length: numEvals }, (_, i) => i + 1)
                                   .filter(n => getEvalCO(key, n).isActive === true).length
                                 if (activeCount < numEvals || activeCount === 0) {
