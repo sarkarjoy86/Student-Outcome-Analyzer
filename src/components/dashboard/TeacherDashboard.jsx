@@ -3200,7 +3200,7 @@ function EditorLoadingFallback() {
                         <Bell size={18} />
                       </div>
                       <div>
-                        <h3 className="text-base font-bold text-slate-800 tracking-tight">Course Reminders</h3>
+                        <h3 className="text-base font-bold text-slate-800 tracking-tight">Action Center</h3>
                         <p className="text-[11px] text-gray-500 font-medium">Pending tasks & action items</p>
                       </div>
                     </div>
@@ -3220,7 +3220,7 @@ function EditorLoadingFallback() {
                       <div className="text-center py-8 bg-emerald-50/40 rounded-xl border border-emerald-100 p-4">
                         <CheckCircle2 className="text-emerald-600 mx-auto mb-2" size={28} />
                         <p className="text-xs text-emerald-900 font-extrabold">All Caught Up!</p>
-                        <p className="text-[11px] text-emerald-700 font-medium mt-0.5">No pending reminders for this course.</p>
+                        <p className="text-[11px] text-emerald-700 font-medium mt-0.5">No pending actions for this course.</p>
                       </div>
                     ) : (
                       reminders.map((reminder) => {
@@ -3765,7 +3765,7 @@ function EditorLoadingFallback() {
                             <div className="p-1.5 bg-indigo-50 text-indigo-700 rounded-lg border border-indigo-200/80">
                               <History size={16} />
                             </div>
-                            <h3 className="text-base font-bold text-slate-800 tracking-tight">Recent Activities</h3>
+                            <h3 className="text-base font-bold text-slate-800 tracking-tight">Timeline</h3>
                           </div>
                           <select
                             value={activityFilter}
@@ -3791,7 +3791,7 @@ function EditorLoadingFallback() {
                         >
                           {groupedActivities.length === 0 ? (
                             <div className="text-center py-8">
-                              <p className="text-xs text-gray-400 italic">No recent activities found.</p>
+                              <p className="text-xs text-gray-400 italic">No timeline activities found.</p>
                             </div>
                           ) : (
                             <div className="space-y-4 pt-1">
