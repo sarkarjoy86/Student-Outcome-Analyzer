@@ -113,7 +113,7 @@ const COPOMapping = ({ onComplete, existingMapping }) => {
             Click on cells to map Course Outcomes (COs) to Program Outcomes (POs)
           </p>
           <p className="text-sm text-green-700 mt-1 font-semibold">
-            ℹ️ When multiple COs are mapped to a PO, the PO attainment will use the highest CO percentage.
+            ℹ️ When multiple COs are mapped to a PO, the PO attainment will use the average (weighted mean) of the measured CO percentages.
           </p>
         </div>
 

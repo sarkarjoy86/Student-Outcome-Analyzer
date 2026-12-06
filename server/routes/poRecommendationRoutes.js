@@ -17,6 +17,7 @@ import LabAssessmentConfig from '../models/LabAssessmentConfig.js';
 import LabEvaluationCO from '../models/LabEvaluationCO.js';
 import LabStudentMarks from '../models/LabStudentMarks.js';
 import { getEffectiveCOs, getEffectiveCoPoMapping } from '../utils/coResolver.js';
+import { computePOFromCOs, getMappingWeight } from '../utils/poAggregation.js';
 
 const router = express.Router();
 
@@ -288,33 +289,32 @@ export async function calculateAndSyncStudentPO(studentIdOrDbId, targetThreshold
       const pos = [];
       const poMap = mergedMapping[normCo] || {};
       Object.keys(poMap).forEach(pKey => {
-        if (poMap[pKey] === 1) pos.push(pKey);
+        if (getMappingWeight(poMap[pKey]) > 0) pos.push(pKey);
       });
       coItem.mappedPOs = pos;
     });
 
+    // COs that were actually assessed in this course (marks allocated) - same rule as the attainment engine
+    const measuredCOSet = new Set(coDetailsList.map(item => item.co));
+
     const coursePOs = {};
     for (let p = 1; p <= 12; p++) {
       const targetPO = `PO${p}`;
-      const mappedCOKeys = [];
+      let hasMeasuredMappedCO = false;
 
       Object.keys(mergedMapping).forEach(normCo => {
         const poMap = mergedMapping[normCo] || {};
-        if (poMap[targetPO] === 1) {
-          mappedCOKeys.push(normCo);
+        if (getMappingWeight(poMap[targetPO]) > 0 && measuredCOSet.has(normCo)) {
+          hasMeasuredMappedCO = true;
         }
       });
 
-      if (mappedCOKeys.length > 0) {
-        let maxCoAttainment = 0;
-        mappedCOKeys.forEach(coK => {
-          if (courseCOs[coK] > maxCoAttainment) {
-            maxCoAttainment = courseCOs[coK];
-          }
-        });
-        coursePOs[targetPO] = Math.round(maxCoAttainment * 10) / 10;
+      if (hasMeasuredMappedCO) {
+        // PO% = weighted mean of measured, mapped COs (unassessed COs do not drag PO or add ghost credits)
+        const coPoAttainment = computePOFromCOs(targetPO, mergedMapping, courseCOs, measuredCOSet);
+        coursePOs[targetPO] = Math.round(coPoAttainment * 10) / 10;
 
-        poWeightedSums[targetPO] += maxCoAttainment * creditHours;
+        poWeightedSums[targetPO] += coPoAttainment * creditHours;
         poCreditSums[targetPO] += creditHours;
         poCourseCounts[targetPO] += 1;
       } else {

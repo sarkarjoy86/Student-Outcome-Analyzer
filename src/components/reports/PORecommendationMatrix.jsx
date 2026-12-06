@@ -14,6 +14,7 @@ import {
 import { apiService } from '../../services/apiService';
 import { generateBatchLevelCQI } from '../../services/cqiAiService';
 import BatchCQIFacultyMeetingModal from './BatchCQIFacultyMeetingModal';
+import { aggregatePO } from '../../utils/poAggregation';
 
 const PO_NAMES = {
   PO1: 'Engineering knowledge', PO2: 'Problem analysis', PO3: 'Design/development of solutions',
@@ -44,6 +45,49 @@ const CQI_REMEDIATION = {
 };
 
 const SECTION_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'];
+
+/**
+ * Derive per-course PO percentages from evaluated COs (`course.coAttainments` with `mappedPOs`)
+ * using the shared weighted-mean rule (`aggregatePO`). Falls back to `course.poAttainments`
+ * only for legacy records that lack `mappedPOs` metadata.
+ * Returns { values: { PO1: pct, ... }, evaluated: Set<string> }.
+ */
+function deriveCoursePOAttainments(course) {
+  const values = {};
+  const evaluated = new Set();
+  const coList = Array.isArray(course?.coAttainments) ? course.coAttainments : [];
+  const hasMappedMeta = coList.some(co => Array.isArray(co?.mappedPOs));
+
+  if (coList.length > 0 && hasMappedMeta) {
+    for (let p = 1; p <= 12; p++) {
+      const poKey = `PO${p}`;
+      const items = [];
+      coList.forEach(coItem => {
+        const mapped = (coItem.mappedPOs || []).map(x => String(x).toUpperCase().replace(/\s+/g, ''));
+        if (mapped.includes(poKey)) {
+          items.push({ co: coItem.co, pct: parseFloat(coItem.attainment) || 0, weight: 1 });
+        }
+      });
+      const agg = aggregatePO(items);
+      if (agg !== null) {
+        values[poKey] = agg;
+        evaluated.add(poKey);
+      } else {
+        values[poKey] = 0;
+      }
+    }
+    return { values, evaluated };
+  }
+
+  const pa = course?.poAttainments || {};
+  Object.keys(pa).forEach(rawKey => {
+    const k = rawKey.toUpperCase().replace(/\s+/g, '');
+    const v = parseFloat(pa[rawKey]) || 0;
+    values[k] = v;
+    if (v > 0) evaluated.add(k);
+  });
+  return { values, evaluated };
+}
 
 function computeProfileFromCourses(courses, threshold) {
   if (!courses || courses.length === 0) {
@@ -83,12 +127,13 @@ function computeProfileFromCourses(courses, threshold) {
   for (let p = 1; p <= 12; p++) { poWS[`PO${p}`] = 0; poCS[`PO${p}`] = 0; poCC[`PO${p}`] = 0; }
   courses.forEach(c => {
     const cr = parseFloat(c.creditHours) || 3;
-    const pa = c.poAttainments || {};
-    Object.keys(pa).forEach(rawKey => {
-      const k = rawKey.toUpperCase().replace(/\s+/g, '');
+    const { values: pa, evaluated } = deriveCoursePOAttainments(c);
+    evaluated.forEach(k => {
       if (poWS[k] !== undefined) {
-        const v = parseFloat(pa[rawKey]) || 0;
-        if (v > 0) { poWS[k] += v * cr; poCS[k] += cr; poCC[k]++; }
+        const v = parseFloat(pa[k]) || 0;
+        poWS[k] += v * cr;
+        poCS[k] += cr;
+        poCC[k]++;
       }
     });
   });
@@ -419,12 +464,11 @@ export default function PORecommendationMatrix({ offering = null, initialStudent
           entry.coAchievedCounts.push(c.achievedCOCount || 0);
         }
 
-        // PO Statistics
-        if (c.poAttainments && typeof c.poAttainments === 'object') {
-          const vals = Object.values(c.poAttainments).map(v => parseFloat(v)).filter(v => !isNaN(v) && v > 0);
-          if (vals.length > 0) {
-            entry.poAttainmentsList.push(vals.reduce((a, b) => a + b, 0) / vals.length);
-          }
+        // PO Statistics (derived from evaluated COs via weighted-mean rule so stale cached max values never leak)
+        const { values: derivedPOs, evaluated: evalPOs } = deriveCoursePOAttainments(c);
+        const vals = Array.from(evalPOs).map(k => parseFloat(derivedPOs[k])).filter(v => !isNaN(v));
+        if (vals.length > 0) {
+          entry.poAttainmentsList.push(vals.reduce((a, b) => a + b, 0) / vals.length);
         }
       });
     });
@@ -511,13 +555,12 @@ export default function PORecommendationMatrix({ offering = null, initialStudent
     }
     const allAvailable = new Set(batchAvailableCourses.map(c => c.courseCode));
     const allSelected = allAvailable.size > 0 && Array.from(allAvailable).every(code => batchSelectedCourseCodes.has(code));
-    if (allSelected) {
-      return regularBatchStudents;
-    }
 
     return regularBatchStudents.map(st => {
       if (!st.completedCourses || st.completedCourses.length === 0) return st;
-      const matched = st.completedCourses.filter(c => batchSelectedCourseCodes.has(c.courseCode));
+      const matched = allSelected
+        ? st.completedCourses
+        : st.completedCourses.filter(c => batchSelectedCourseCodes.has(c.courseCode));
       const profile = computeProfileFromCourses(matched, threshold);
       const poAtts = {};
       profile.longitudinalPOs.forEach(p => { poAtts[p.po] = p.attainment; });

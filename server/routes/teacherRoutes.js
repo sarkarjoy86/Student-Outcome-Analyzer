@@ -21,6 +21,7 @@ import Section from '../models/Section.js'
 import mongoose from 'mongoose'
 import RecentActivity from '../models/RecentActivity.js'
 import { logActivity } from '../utils/activityLogger.js'
+import { computePOFromCOs } from '../utils/poAggregation.js'
 import { syncCourseOfferingStudentsLongitudinalPO } from './poRecommendationRoutes.js'
 
 const router = express.Router()
@@ -398,24 +399,15 @@ export async function recalculateAttainments(offeringId) {
     }
 
     const studentPOs = {}
+    // Only COs that actually have marks allocated count towards a PO (unassessed CO != 0%)
+    const measuredCOs = Object.keys(coMaxMarks).filter(k => coMaxMarks[k] > 0)
     students.forEach(student => {
       const sId = student._id.toString()
       studentPOs[sId] = {}
       for (let p = 1; p <= 12; p++) {
         const poKey = `PO${p}`
-        const relatedCOs = []
-        for (let i = 1; i <= 12; i++) {
-          const coKey = `CO${i}`
-          if (coMapping[coKey] && (coMapping[coKey][poKey] === 1 || coMapping[coKey][poKey] === '1')) {
-            relatedCOs.push(coKey)
-          }
-        }
-        if (relatedCOs.length > 0) {
-          const avg = relatedCOs.reduce((s, co) => s + (studentCOs[sId]?.[co] || 0), 0) / relatedCOs.length
-          studentPOs[sId][poKey] = avg
-        } else {
-          studentPOs[sId][poKey] = 0
-        }
+        // PO% = weighted mean of measured, mapped COs (shared with frontend & PO recommendation)
+        studentPOs[sId][poKey] = computePOFromCOs(poKey, coMapping, studentCOs[sId] || {}, measuredCOs)
       }
     })
 

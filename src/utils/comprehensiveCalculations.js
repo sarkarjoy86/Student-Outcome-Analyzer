@@ -1,5 +1,6 @@
 // Comprehensive CO-PO Calculation Engine
 // Based on Excel formulas from the provided spreadsheet
+import { computePOFromCOs, getMappingWeight } from './poAggregation.js'
 
 /**
  * Get all assessments with their types
@@ -194,35 +195,17 @@ export const calculateStudentCO = (studentId, co, marks, assessments, metadataMa
 }
 
 /**
- * Calculate PO percentage for a single student
- * PO = HIGHEST CO percentage among all COs mapped to this PO
- * Rule: If multiple COs map to one PO, the PO value is the maximum of those CO values
+ * Calculate PO percentage for a single student.
+ * PO = weighted mean of the MEASURED COs mapped to this PO (see ./poAggregation.js).
+ * With the current binary CO-PO matrix this equals the plain average of the mapped COs;
+ * a single mapped CO gives PO% = that CO%. CO% itself is computed elsewhere and untouched.
+ *
+ * @param measuredCOs optional Set/array of CO keys that have marks allocated. When omitted,
+ *        every mapped CO is counted (legacy behaviour).
  */
-export const calculateStudentPO = (studentId, po, assessments, coMapping, studentCOs) => {
-  // Find all COs that map to this PO
-  const relatedCOs = []
-
-  for (let co = 1; co <= 12; co++) {
-    const coKey = `CO${co}`
-    if (coMapping && coMapping[coKey] && coMapping[coKey][po] === 1) {
-      relatedCOs.push(coKey)
-    }
-  }
-
-  if (relatedCOs.length === 0) return 0
-
-  // PO percentage = highest CO percentage among all mapped COs
+export const calculateStudentPO = (studentId, po, assessments, coMapping, studentCOs, measuredCOs = null) => {
   // studentCOs here is already the student's CO object: { CO1: value, CO2: value, ... }
-  let maxCOPercentage = 0
-
-  relatedCOs.forEach((co) => {
-    const coPercentage = studentCOs[co] || 0
-    if (coPercentage > maxCOPercentage) {
-      maxCOPercentage = coPercentage
-    }
-  })
-
-  return maxCOPercentage
+  return computePOFromCOs(po, coMapping, studentCOs, measuredCOs)
 }
 
 /**
@@ -252,7 +235,7 @@ export const calculateAllStudentCOs = (students, marks, assessments, metadataMap
 /**
  * Calculate all POs for all students
  */
-export const calculateAllStudentPOs = (students, assessments, coMapping, studentCOs) => {
+export const calculateAllStudentPOs = (students, assessments, coMapping, studentCOs, measuredCOs = null) => {
   const studentPOs = {}
 
   students.forEach((student) => {
@@ -264,7 +247,8 @@ export const calculateAllStudentPOs = (students, assessments, coMapping, student
         poKey,
         assessments,
         coMapping,
-        studentCOs[student.id]
+        studentCOs[student.id],
+        measuredCOs
       )
     }
   })
@@ -325,12 +309,19 @@ export const calculateAllAttainments = (
   // Calculate individual student COs
   const studentCOs = calculateAllStudentCOs(students, marks, assessments, metadataMap)
 
-  // Calculate individual student POs
+  // COs that actually have marks allocated - unassessed COs must not drag a PO average down
+  const coAllocations = getCOMarkAllocations(assessments, metadataMap)
+  const measuredCOs = new Set(
+    Object.keys(coAllocations).filter((coKey) => coAllocations[coKey] > 0)
+  )
+
+  // Calculate individual student POs (weighted mean of measured, mapped COs)
   const studentPOs = calculateAllStudentPOs(
     students,
     assessments,
     coMapping,
-    studentCOs
+    studentCOs,
+    measuredCOs
   )
 
   // Calculate CO attainment percentages
@@ -359,7 +350,7 @@ export const calculateAllAttainments = (
 
     // Check if this PO is mapped to at least one CO
     const isMapped = Object.keys(coMapping || {}).some(
-      (coKey) => coMapping[coKey]?.[poKey] === 1
+      (coKey) => getMappingWeight(coMapping[coKey]?.[poKey]) > 0
     )
 
     if (!isMapped || !students || students.length === 0) {

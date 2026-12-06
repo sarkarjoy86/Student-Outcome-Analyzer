@@ -10,6 +10,7 @@ import LabQuestionPaper from '../models/LabQuestionPaper.js'
 import ProjectGroup from '../models/ProjectGroup.js'
 import { recalculateAttainments } from './teacherRoutes.js'
 import { logActivity } from '../utils/activityLogger.js'
+import { computePOFromCOs } from '../utils/poAggregation.js'
 
 const router = express.Router()
 
@@ -1147,6 +1148,7 @@ router.get('/lab/:offeringId/student-co-data', requireAuth, async (req, res) => 
 
     const studentCOs = {}
     const studentPOs = {}
+    const measuredCOs = Object.keys(coMaxMarks).filter(k => coMaxMarks[k] > 0)
 
     allLabMarks.forEach(labDoc => {
       const studentRollId = labDoc.student?.studentId || labDoc.student?._id?.toString()
@@ -1237,21 +1239,12 @@ router.get('/lab/:offeringId/student-co-data', requireAuth, async (req, res) => 
         studentCOs[sMongoId] = coPctMap
       }
 
-      // Build PO attainment per student from CO
+      // Build PO attainment per student from CO (weighted mean of measured, mapped COs)
       const poPctMap = {}
       for (let p = 1; p <= 12; p++) {
         const poKey = `PO${p}`
-        const relatedCOs = []
-        for (let i = 1; i <= 12; i++) {
-          const coKey = `CO${i}`
-          if (coMapping[coKey]?.[poKey] === 1 || coMapping[coKey]?.[poKey] === '1') relatedCOs.push(coKey)
-        }
-        if (relatedCOs.length > 0) {
-          const avg = relatedCOs.reduce((s, co) => s + (coPctMap[co] || 0), 0) / relatedCOs.length
-          poPctMap[poKey] = Math.round(avg * 10) / 10
-        } else {
-          poPctMap[poKey] = 0
-        }
+        const po = computePOFromCOs(poKey, coMapping, coPctMap, measuredCOs)
+        poPctMap[poKey] = Math.round(po * 10) / 10
       }
 
       studentPOs[studentRollId] = poPctMap

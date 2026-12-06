@@ -45,6 +45,7 @@ import SelfAssessmentReport from './SelfAssessmentReport'
 import CourseLevelCQIReport from './CourseLevelCQIReport'
 import * as XLSX from 'xlsx'
 import { calculateAllAttainments, getCOMarkAllocations } from '../../utils/comprehensiveCalculations'
+import { computePOFromCOs } from '../../utils/poAggregation'
 import { downloadChartAsJPG } from '../../utils/chartDownload'
 import html2canvas from 'html2canvas'
 import { apiService } from '../../services/apiService'
@@ -3746,16 +3747,18 @@ const ComprehensiveReports = ({
                 const getStudentPOPercentage = (po) => {
                   const direct = studentPOData[po]
                   if (direct !== undefined && direct !== null && direct > 0) return direct
-                  let maxCO = 0
+                  // Fallback: same rule as the main engine - weighted mean of measured, mapped COs
+                  const coPcts = {}
+                  const measured = []
                   activeCOs.forEach((co) => {
-                    if (coMapping && coMapping[co] && (coMapping[co][po] === 1 || coMapping[co][po] === true)) {
-                      const coMax = coMarkAllocations[co] || 0
-                      const coObtained = getStudentCOObtained(co)
-                      const pct = coMax > 0 ? (coObtained / coMax) * 100 : (calculations.studentCOs[selectedStudentId]?.[co] || 0)
-                      if (pct > maxCO) maxCO = pct
+                    const coMax = coMarkAllocations[co] || 0
+                    if (coMax > 0) {
+                      measured.push(co)
+                      coPcts[co] = (getStudentCOObtained(co) / coMax) * 100
                     }
                   })
-                  return maxCO > 0 ? maxCO : (direct || 0)
+                  const computed = computePOFromCOs(po, coMapping, coPcts, measured)
+                  return computed > 0 ? computed : (direct || 0)
                 }
 
                 // compute coChartData
