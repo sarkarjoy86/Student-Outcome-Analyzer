@@ -123,8 +123,15 @@ export default function SurveyManagement({ offering, onViewAnalytics }) {
   const getDynamicPublicLink = () => {
     const id = survey?.surveyId || survey?._id
     if (!id) return ''
-    const base = window.location.origin + window.location.pathname
-    const cleanBase = base.endsWith('/') ? base : base + '/'
+    const isDesktopApp =
+      typeof window !== 'undefined' &&
+      (window.location.protocol === 'file:' || /Electron/i.test(navigator.userAgent))
+    const cleanBase = isDesktopApp
+      ? 'https://student-outcome-analyzer.vercel.app/'
+      : (() => {
+          const base = window.location.origin + window.location.pathname
+          return base.endsWith('/') ? base : base + '/'
+        })()
     return `${cleanBase}?feedbackId=${encodeURIComponent(id)}`
   }
 

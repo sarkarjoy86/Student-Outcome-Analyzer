@@ -18,20 +18,8 @@ export default function Dashboard({ onSelectOffering }) {
   const [selectedPoRecOffering, setSelectedPoRecOffering] = useState(null)
   const [showBatchSelectModal, setShowBatchSelectModal] = useState(false)
  
-  // Helper to reset filters back to active/current semester
-  const resetFilters = () => {
-    setSemesterFilter('current')
-    setSelectedTerm('ALL')
-    setSelectedYear('ALL')
-  }
-
-  // Automatically reset filters to 'current' whenever category changes or when entering/exiting
-  useEffect(() => {
-    resetFilters()
-  }, [selectedCategory])
-
+  // Default filter is 'current' on page load/reload; preserved across category navigation
   const handleSelectOffering = (offering) => {
-    resetFilters()
     onSelectOffering(offering)
   }
 
@@ -81,12 +69,50 @@ export default function Dashboard({ onSelectOffering }) {
       : 'Fall';
   const activeYear = activeSemester?.academicYear || activeOfferings[0]?.academicYear || activeOfferings[0]?.semester?.academicYear || 2026;
   const isCurrent = semesterFilter === 'current';
+  const isPrevious = semesterFilter === 'previous';
 
-  // Dynamically extract available years and terms for Completed and All scopes
+  // Helper for chronological semester ordering (Fall > Summer > Spring within a year)
+  const getSeasonPriority = (name = '') => {
+    const lower = String(name).toLowerCase();
+    if (lower.includes('fall') || lower.includes('autumn')) return 3;
+    if (lower.includes('summer')) return 2;
+    if (lower.includes('spring')) return 1;
+    return 0;
+  };
+
+  // Identify the single most recent completed (non-active) semester as "Previous Semester"
+  const previousSemesterInfo = useMemo(() => {
+    const completedList = offerings.filter((o) => o.semester?.status !== 'active');
+    if (completedList.length === 0) return null;
+
+    const sessionMap = new Map();
+    completedList.forEach((o) => {
+      const rawName = o.semester?.semesterName || '';
+      const term = rawName
+        ? rawName.charAt(0).toUpperCase() + rawName.slice(1).toLowerCase()
+        : 'Other';
+      const year = Number(o.academicYear || o.semester?.academicYear || 0);
+      const key = `${term.toLowerCase()}__${year}`;
+      if (!sessionMap.has(key)) {
+        sessionMap.set(key, { key, term, year });
+      }
+    });
+
+    const sorted = Array.from(sessionMap.values()).sort((a, b) => {
+      if (a.year !== b.year) return b.year - a.year;
+      return getSeasonPriority(b.term) - getSeasonPriority(a.term);
+    });
+
+    return sorted[0] || null;
+  }, [offerings]);
+
+  const isLockedFilter = isCurrent || isPrevious;
+
+  // Dynamically extract available years and terms for Completed Semesters scope
   const availableYears = Array.from(
     new Set(
       offerings
-        .filter((o) => semesterFilter === 'all' || o.semester?.status !== 'active')
+        .filter((o) => o.semester?.status !== 'active')
         .map((o) => o.academicYear || o.semester?.academicYear)
         .filter(Boolean)
     )
@@ -95,7 +121,7 @@ export default function Dashboard({ onSelectOffering }) {
   const availableTerms = Array.from(
     new Set(
       offerings
-        .filter((o) => semesterFilter === 'all' || o.semester?.status !== 'active')
+        .filter((o) => o.semester?.status !== 'active')
         .map((o) => {
           const raw = o.semester?.semesterName
           if (!raw) return null
@@ -109,27 +135,32 @@ export default function Dashboard({ onSelectOffering }) {
     import('../marks/QuestionPaperEditor').catch(() => {})
   }, [])
 
-  // Filtering logic: In Current Semesters, it strictly locks to active offerings. In Completed or All, allows custom Term/Year filtering.
+  // Filtering logic:
+  // - 'current' (Active Semester): strictly active semester offerings
+  // - 'previous' (Previous Semester): strictly the single most recent completed semester
+  // - 'completed' (Completed Semesters): all completed semesters (previous + older), newest first, with Term/Year filtering
   const filteredOfferings = offerings.filter((offering) => {
     const isSemActive = offering.semester?.status === 'active';
-    
-    // Status Filter (Current vs Completed vs All)
+    const rawTerm = (offering.semester?.semesterName || '').toLowerCase();
+    const semYear = Number(offering.academicYear || offering.semester?.academicYear || 0);
+    const semKey = `${rawTerm}__${semYear}`;
+
     if (isCurrent) return isSemActive;
-    if (semesterFilter === 'completed' && isSemActive) return false;
+    if (isSemActive) return false;
 
-    // Term Filter (Spring, Fall, Summer, etc.)
+    if (isPrevious) {
+      return previousSemesterInfo ? semKey === previousSemesterInfo.key : false;
+    }
+
+    // Completed Semesters: allow optional Term / Year narrowing
     if (selectedTerm !== 'ALL') {
-      const termName = (offering.semester?.semesterName || '').toLowerCase()
-      if (termName !== selectedTerm.toLowerCase()) return false
+      if (rawTerm !== selectedTerm.toLowerCase()) return false;
     }
-
-    // Academic Year Filter (2026, 2025, etc.)
     if (selectedYear !== 'ALL') {
-      const year = String(offering.academicYear || offering.semester?.academicYear || '')
-      if (year !== String(selectedYear)) return false
+      if (String(semYear) !== String(selectedYear)) return false;
     }
 
-    return true
+    return true;
   });
  
   // Group filtered offerings by semesterName + academicYear
@@ -287,7 +318,6 @@ export default function Dashboard({ onSelectOffering }) {
     setSelectedPoRecOffering(null);
     setShowBatchSelectModal(false);
     setSelectedCourseGroup(null);
-    resetFilters();
     const url = new URL(window.location.href);
     url.searchParams.delete("course");
     url.searchParams.delete("batch");
@@ -304,7 +334,6 @@ export default function Dashboard({ onSelectOffering }) {
     setShowBatchSelectModal(false);
     setSelectedCourseGroup(null);
     setSelectedCategory('theory');
-    resetFilters();
     const url = new URL(window.location.href);
     url.searchParams.delete("course");
     url.searchParams.delete("batch");
@@ -321,7 +350,6 @@ export default function Dashboard({ onSelectOffering }) {
     setShowBatchSelectModal(false);
     setSelectedCourseGroup(null);
     setSelectedCategory('sessional');
-    resetFilters();
     const url = new URL(window.location.href);
     url.searchParams.delete("course");
     url.searchParams.delete("batch");
@@ -435,21 +463,25 @@ export default function Dashboard({ onSelectOffering }) {
     return set.size;
   }, [offerings, selectedCategory]);
 
-  // Compute aggregated stats for Root Landing Page Category Cards (based on active session offerings)
+  // Compute aggregated stats for Root Landing Page Category Cards (follows active filter)
   const categoryStats = useMemo(() => {
-    // Always filter to active semester offerings only — if teacher has none in active session, show zeros
-    const activeList = offerings.filter(o => o.semester?.status === 'active');
-
     const calc = (type) => {
-      const filtered = activeList.filter(o => (o.course?.courseType || 'theory') === type);
-      const courseKeys = new Set(filtered.map(o => `${o.course?.courseCode || o.course?._id}_${o.batch?.name || ''}`));
-      const batches = Array.from(new Set(filtered.map(o => o.batch?.name).filter(Boolean))).sort();
+      const filtered = filteredOfferings.filter(o => (o.course?.courseType || 'theory') === type);
+      const courseKeys = new Set(
+        filtered.map(o => `${o.semester?._id || o.semester?.semesterName || ''}_${o.academicYear || o.semester?.academicYear || ''}_${o.course?.courseCode || o.course?._id}_${o.batch?.name || ''}`)
+      );
+      const batches = Array.from(new Set(filtered.map(o => o.batch?.name).filter(Boolean))).sort((a, b) =>
+        String(a).localeCompare(String(b), undefined, { numeric: true })
+      );
       const levelTerms = Array.from(new Set(filtered.map(o => {
         const l = o.course?.level;
         const t = o.course?.term;
         return (l && t) ? `L-${l}, T-${t}` : null;
       }).filter(Boolean))).sort();
-      
+      const sessionCount = new Set(
+        filtered.map(o => `${(o.semester?.semesterName || '').toLowerCase()}_${o.academicYear || o.semester?.academicYear || ''}`)
+      ).size;
+
       const totalSections = filtered.length;
       const totalStudents = filtered.reduce((sum, o) => {
         return sum + (o.studentCount ?? (Array.isArray(o.students) ? o.students.length : 0));
@@ -458,17 +490,173 @@ export default function Dashboard({ onSelectOffering }) {
       return {
         courseCount: courseKeys.size,
         batches: batches.length > 0 ? batches.join(', ') : 'N/A',
+        batchCount: batches.length,
         levelTerms: levelTerms.length > 0 ? levelTerms.join(', ') : 'N/A',
+        sessionCount,
         totalSections,
         totalStudents
       };
     };
 
+    const allCourseKeys = new Set(
+      offerings.map(o => `${o.semester?._id || o.semester?.semesterName || ''}_${o.academicYear || o.semester?.academicYear || ''}_${o.course?.courseCode || o.course?._id}_${o.batch?.name || ''}`)
+    );
+
     return {
       theory: calc('theory'),
-      sessional: calc('sessional')
+      sessional: calc('sessional'),
+      totalAllCourses: allCourseKeys.size,
+      totalFilteredCourses: calc('theory').courseCount + calc('sessional').courseCount
     };
-  }, [offerings]);
+  }, [filteredOfferings, offerings]);
+
+  // Dynamic session heading & badge label reflecting active filter on My Courses
+  const filterDisplayInfo = useMemo(() => {
+    if (isCurrent) {
+      return {
+        heading: `${activeTerm} (${activeYear})`,
+        badge: 'Active Semester',
+        badgeClass: 'bg-green-100 text-green-800',
+        cardTag: activeTerm.toUpperCase()
+      };
+    }
+    if (isPrevious) {
+      const prevLabel = previousSemesterInfo
+        ? (previousSemesterInfo.year ? `${previousSemesterInfo.term} (${previousSemesterInfo.year})` : previousSemesterInfo.term)
+        : 'Previous Semester';
+      return {
+        heading: prevLabel,
+        badge: 'Previous Semester',
+        badgeClass: 'bg-amber-100 text-amber-800',
+        cardTag: previousSemesterInfo ? previousSemesterInfo.term.toUpperCase() : 'PREVIOUS'
+      };
+    }
+    const scopeLabel = 'Completed Semesters';
+    const hasTerm = selectedTerm !== 'ALL';
+    const hasYear = selectedYear !== 'ALL';
+    let heading = scopeLabel;
+    let cardTag = 'COMPLETED';
+    if (hasTerm && hasYear) {
+      heading = `${selectedTerm} (${selectedYear})`;
+      cardTag = `${selectedTerm.toUpperCase()} ${selectedYear}`;
+    } else if (hasTerm) {
+      heading = `${selectedTerm} — ${scopeLabel}`;
+      cardTag = selectedTerm.toUpperCase();
+    } else if (hasYear) {
+      heading = `${selectedYear} — ${scopeLabel}`;
+      cardTag = String(selectedYear);
+    }
+    return {
+      heading,
+      badge: 'All Completed',
+      badgeClass: 'bg-slate-100 text-slate-700',
+      cardTag
+    };
+  }, [isCurrent, isPrevious, previousSemesterInfo, activeTerm, activeYear, selectedTerm, selectedYear]);
+
+  // Reusable Filter Bar shared between My Courses landing page and Category course lists
+  const renderFilterBar = (showingCount, totalCount) => {
+    const lockedTermLabel = isCurrent
+      ? activeTerm
+      : previousSemesterInfo?.term || 'None';
+    const lockedYearLabel = isCurrent
+      ? String(activeYear)
+      : previousSemesterInfo?.year ? String(previousSemesterInfo.year) : 'N/A';
+
+    return (
+      <div className="pt-3 border-t border-green-100/80 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Semester Scope Filter */}
+          <div className="flex items-center gap-1.5 bg-green-50/80 px-3 py-1.5 rounded-xl border border-green-200 text-green-900 text-xs font-bold shadow-xs">
+            <Filter size={13} className="text-green-700 shrink-0" />
+            <span className="text-green-700 font-bold">Semester:</span>
+            <select
+              value={semesterFilter}
+              onChange={(e) => {
+                const val = e.target.value
+                setSemesterFilter(val)
+                if (val === 'current' || val === 'previous') {
+                  setSelectedTerm('ALL')
+                  setSelectedYear('ALL')
+                }
+              }}
+              className="bg-transparent text-xs font-extrabold text-green-900 focus:outline-none cursor-pointer pr-1"
+            >
+              <option value="current">Active Semester</option>
+              <option value="previous">Previous Semester</option>
+              <option value="completed">Completed Semesters</option>
+            </select>
+          </div>
+
+          {/* Term Filter */}
+          <div
+            className={`flex items-center gap-1.5 bg-green-50/80 px-3 py-1.5 rounded-xl border border-green-200 text-green-900 text-xs font-bold shadow-xs transition-all ${
+              isLockedFilter ? 'cursor-default select-none' : 'focus-within:ring-2 focus-within:ring-green-400/40'
+            }`}
+          >
+            <span className="text-green-700 font-bold">Term:</span>
+            {isLockedFilter ? (
+              <span className="text-xs font-extrabold text-green-900">{lockedTermLabel}</span>
+            ) : (
+              <select
+                value={selectedTerm}
+                onChange={(e) => setSelectedTerm(e.target.value)}
+                className="bg-transparent text-xs font-extrabold text-green-900 focus:outline-none pr-1 cursor-pointer"
+              >
+                <option value="ALL">All Terms</option>
+                {availableTerms.map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {/* Year Filter */}
+          <div
+            className={`flex items-center gap-1.5 bg-green-50/80 px-3 py-1.5 rounded-xl border border-green-200 text-green-900 text-xs font-bold shadow-xs transition-all ${
+              isLockedFilter ? 'cursor-default select-none' : 'focus-within:ring-2 focus-within:ring-green-400/40'
+            }`}
+          >
+            <span className="text-green-700 font-bold">Year:</span>
+            {isLockedFilter ? (
+              <span className="text-xs font-extrabold text-green-900">{lockedYearLabel}</span>
+            ) : (
+              <select
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(e.target.value)}
+                className="bg-transparent text-xs font-extrabold text-green-900 focus:outline-none pr-1 cursor-pointer"
+              >
+                <option value="ALL">All Years</option>
+                {availableYears.map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {/* Reset filter shortcut */}
+          {!isLockedFilter && (selectedTerm !== 'ALL' || selectedYear !== 'ALL') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedTerm('ALL')
+                setSelectedYear('ALL')
+              }}
+              className="text-[11px] font-bold text-gray-500 hover:text-red-600 px-2 py-1 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+              title="Reset Term and Year filters to All"
+            >
+              Reset
+            </button>
+          )}
+        </div>
+
+        {/* Courses Count Badge */}
+        <div className="text-xs font-bold text-gray-500">
+          Showing <span className="text-green-800 font-extrabold">{showingCount}</span> of {totalCount} Courses
+        </div>
+      </div>
+    );
+  };
  
   const sessionOrder = Object.keys(groupedCoursesBySession).sort((a, b) => {
     const yearA = parseInt(a.match(/\d+/)?.[0] || 0);
@@ -704,8 +892,8 @@ export default function Dashboard({ onSelectOffering }) {
         ) : selectedCategory === null ? (
           /* ROOT LANDING VIEW: "My Courses" Header + 2 Category Cards (Theory & Sessional) */
           <div className="space-y-8 animate-fadeIn">
-            {/* Header Card (Clean - No sub-tabs, no filter bar) */}
-            <div className="bg-gradient-to-br from-white via-white to-green-50/20 backdrop-blur-lg p-6 md:p-7 rounded-2xl shadow-xl border border-green-200/50 space-y-4">
+            {/* Header Card with Shared Filter Bar */}
+            <div className="bg-gradient-to-br from-white via-white to-green-50/20 backdrop-blur-lg p-6 md:p-7 rounded-2xl shadow-xl border border-green-200/50 space-y-5">
               <div className="flex flex-row justify-between items-start gap-4">
                 <div className="space-y-1 flex-1 min-w-0">
                   <h1 className="text-2xl md:text-3xl font-extrabold bg-gradient-to-r from-green-800 via-green-600 to-blue-700 bg-clip-text text-transparent">
@@ -728,15 +916,17 @@ export default function Dashboard({ onSelectOffering }) {
                   </button>
                 </div>
               </div>
+
+              {renderFilterBar(categoryStats.totalFilteredCourses, categoryStats.totalAllCourses)}
             </div>
 
-            {/* Active Session Heading & 2 Category Cards */}
+            {/* Active/Filtered Session Heading & 2 Category Cards */}
             <div className="space-y-6">
-              <h2 className="text-2xl font-extrabold text-gray-800 flex items-center gap-3 border-b pb-3 border-gray-200">
+              <h2 className="text-2xl font-extrabold text-gray-800 flex items-center gap-3 flex-wrap border-b pb-3 border-gray-200">
                 <BookOpen size={24} className="text-green-700 font-semibold" />
-                {activeTerm} ({activeYear})
-                <span className="text-xs bg-green-100 text-green-800 px-3 py-1 rounded-full font-bold">
-                  Active Session
+                {filterDisplayInfo.heading}
+                <span className={`text-xs px-3 py-1 rounded-full font-bold ${filterDisplayInfo.badgeClass}`}>
+                  {filterDisplayInfo.badge}
                 </span>
               </h2>
 
@@ -744,7 +934,6 @@ export default function Dashboard({ onSelectOffering }) {
                 {/* Theory Courses Card */}
                 <div
                   onClick={() => {
-                    resetFilters()
                     setSelectedCategory('theory')
                   }}
                   className="bg-white hover:bg-gradient-to-br hover:from-white hover:to-green-50/20 p-6 md:p-7 rounded-2xl shadow-md hover:shadow-xl border border-gray-200/60 hover:border-green-300 transition-all duration-300 cursor-pointer group flex flex-col justify-between"
@@ -752,7 +941,7 @@ export default function Dashboard({ onSelectOffering }) {
                   <div className="space-y-4">
                     <div className="flex items-center justify-between">
                       <span className="bg-green-100 text-green-800 text-xs px-2.5 py-1 rounded-full font-extrabold uppercase">
-                        {activeTerm}
+                        {filterDisplayInfo.cardTag}
                       </span>
                       <span className="bg-blue-100 text-blue-800 text-xs px-2.5 py-1 rounded-full font-extrabold uppercase tracking-wide">
                         {categoryStats.theory.courseCount} {categoryStats.theory.courseCount === 1 ? 'Course' : 'Courses'}
@@ -770,7 +959,10 @@ export default function Dashboard({ onSelectOffering }) {
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 pt-2 text-xs text-gray-500 font-semibold border-t border-gray-50">
-                      <div>Batch: <span className="font-bold text-gray-700">{categoryStats.theory.batches}</span></div>
+                      <div>
+                        {categoryStats.theory.batchCount > 1 ? `Batches (${categoryStats.theory.batchCount}): ` : 'Batch: '}
+                        <span className="font-bold text-gray-700">{categoryStats.theory.batches}</span>
+                      </div>
                       <div>Level &amp; Term: <span className="font-bold text-purple-800">{categoryStats.theory.levelTerms}</span></div>
                       <div>Sections: <span className="font-bold text-gray-700">{categoryStats.theory.totalSections} {categoryStats.theory.totalSections === 1 ? 'Section' : 'Sections'}</span></div>
                       <div className="flex items-center gap-1">
@@ -791,7 +983,6 @@ export default function Dashboard({ onSelectOffering }) {
                 {/* Sessional (Lab) Courses Card */}
                 <div
                   onClick={() => {
-                    resetFilters()
                     setSelectedCategory('sessional')
                   }}
                   className="bg-white hover:bg-gradient-to-br hover:from-white hover:to-blue-50/20 p-6 md:p-7 rounded-2xl shadow-md hover:shadow-xl border border-gray-200/60 hover:border-blue-300 transition-all duration-300 cursor-pointer group flex flex-col justify-between"
@@ -799,7 +990,7 @@ export default function Dashboard({ onSelectOffering }) {
                   <div className="space-y-4">
                     <div className="flex items-center justify-between">
                       <span className="bg-green-100 text-green-800 text-xs px-2.5 py-1 rounded-full font-extrabold uppercase">
-                        {activeTerm}
+                        {filterDisplayInfo.cardTag}
                       </span>
                       <span className="bg-blue-100 text-blue-800 text-xs px-2.5 py-1 rounded-full font-extrabold uppercase tracking-wide">
                         {categoryStats.sessional.courseCount} {categoryStats.sessional.courseCount === 1 ? 'Course' : 'Courses'}
@@ -817,7 +1008,10 @@ export default function Dashboard({ onSelectOffering }) {
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 pt-2 text-xs text-gray-500 font-semibold border-t border-gray-50">
-                      <div>Batch: <span className="font-bold text-gray-700">{categoryStats.sessional.batches}</span></div>
+                      <div>
+                        {categoryStats.sessional.batchCount > 1 ? `Batches (${categoryStats.sessional.batchCount}): ` : 'Batch: '}
+                        <span className="font-bold text-gray-700">{categoryStats.sessional.batches}</span>
+                      </div>
                       <div>Level &amp; Term: <span className="font-bold text-purple-800">{categoryStats.sessional.levelTerms}</span></div>
                       <div>Sections: <span className="font-bold text-gray-700">{categoryStats.sessional.totalSections} {categoryStats.sessional.totalSections === 1 ? 'Section' : 'Sections'}</span></div>
                       <div className="flex items-center gap-1">
@@ -848,7 +1042,6 @@ export default function Dashboard({ onSelectOffering }) {
                   onClick={() => {
                     setSelectedCategory(null)
                     setSelectedCourseGroup(null)
-                    resetFilters()
                   }}
                   className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-green-50 text-gray-700 hover:text-green-800 rounded-xl border border-gray-200 hover:border-green-300 shadow-xs hover:shadow-sm font-bold text-xs transition-all cursor-pointer group"
                 >
@@ -914,108 +1107,8 @@ export default function Dashboard({ onSelectOffering }) {
                 </div>
               </div>
 
-              {/* Filter Row: Semesters, Term, Year */}
-              <div className="pt-3 border-t border-green-100/80 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  {/* Semester Scope Filter */}
-                  <div className="flex items-center gap-1.5 bg-green-50/80 px-3 py-1.5 rounded-xl border border-green-200 text-green-900 text-xs font-bold shadow-xs">
-                    <Filter size={13} className="text-green-700 shrink-0" />
-                    <span className="text-green-700 font-bold">Semesters:</span>
-                    <select
-                      value={semesterFilter}
-                      onChange={(e) => {
-                        const val = e.target.value
-                        setSemesterFilter(val)
-                        if (val === 'current') {
-                          setSelectedTerm('ALL')
-                          setSelectedYear('ALL')
-                        }
-                      }}
-                      className="bg-transparent text-xs font-extrabold text-green-900 focus:outline-none cursor-pointer pr-1"
-                    >
-                      <option value="current">Current Semesters</option>
-                      <option value="completed">Completed Semesters</option>
-                      <option value="all">All Semesters</option>
-                    </select>
-                  </div>
-
-                  {/* Term Filter */}
-                  <div
-                    className={`flex items-center gap-1.5 bg-green-50/80 px-3 py-1.5 rounded-xl border border-green-200 text-green-900 text-xs font-bold shadow-xs transition-all ${
-                      isCurrent ? 'cursor-default select-none' : 'focus-within:ring-2 focus-within:ring-green-400/40'
-                    }`}
-                  >
-                    <span className="text-green-700 font-bold">Term:</span>
-                    <select
-                      value={isCurrent ? activeTerm : selectedTerm}
-                      disabled={isCurrent}
-                      onChange={(e) => setSelectedTerm(e.target.value)}
-                      className={`bg-transparent text-xs font-extrabold text-green-900 focus:outline-none pr-1 ${
-                        isCurrent ? 'cursor-default' : 'cursor-pointer'
-                      }`}
-                    >
-                      {isCurrent ? (
-                        <option value={activeTerm}>{activeTerm}</option>
-                      ) : (
-                        <>
-                          <option value="ALL">All Terms</option>
-                          {availableTerms.map((t) => (
-                            <option key={t} value={t}>{t}</option>
-                          ))}
-                        </>
-                      )}
-                    </select>
-                  </div>
-
-                  {/* Year Filter */}
-                  <div
-                    className={`flex items-center gap-1.5 bg-green-50/80 px-3 py-1.5 rounded-xl border border-green-200 text-green-900 text-xs font-bold shadow-xs transition-all ${
-                      isCurrent ? 'cursor-default select-none' : 'focus-within:ring-2 focus-within:ring-green-400/40'
-                    }`}
-                  >
-                    <span className="text-green-700 font-bold">Year:</span>
-                    <select
-                      value={isCurrent ? String(activeYear) : selectedYear}
-                      disabled={isCurrent}
-                      onChange={(e) => setSelectedYear(e.target.value)}
-                      className={`bg-transparent text-xs font-extrabold text-green-900 focus:outline-none pr-1 ${
-                        isCurrent ? 'cursor-default' : 'cursor-pointer'
-                      }`}
-                    >
-                      {isCurrent ? (
-                        <option value={String(activeYear)}>{activeYear}</option>
-                      ) : (
-                        <>
-                          <option value="ALL">All Years</option>
-                          {availableYears.map((y) => (
-                            <option key={y} value={y}>{y}</option>
-                          ))}
-                        </>
-                      )}
-                    </select>
-                  </div>
-
-                  {/* Reset filter shortcut */}
-                  {!isCurrent && (selectedTerm !== 'ALL' || selectedYear !== 'ALL') && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedTerm('ALL')
-                        setSelectedYear('ALL')
-                      }}
-                      className="text-[11px] font-bold text-gray-500 hover:text-red-600 px-2 py-1 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
-                      title="Reset Term and Year filters to All"
-                    >
-                      Reset
-                    </button>
-                  )}
-                </div>
-
-                {/* Courses Count Badge */}
-                <div className="text-xs font-bold text-gray-500">
-                  Showing <span className="text-green-800 font-extrabold">{uniqueFilteredCoursesCount}</span> of {totalUniqueCoursesCount} Courses
-                </div>
-              </div>
+              {/* Shared Filter Row: Semesters, Term, Year */}
+              {renderFilterBar(uniqueFilteredCoursesCount, totalUniqueCoursesCount)}
             </div>
 
             {/* Refresh Loading Badge */}

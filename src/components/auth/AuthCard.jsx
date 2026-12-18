@@ -124,9 +124,28 @@ export default function AuthCard() {
   const { login, actionLoading, message } = useAuth()
   const [showCheckmark, setShowCheckmark] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
-  const [formData, setFormData] = useState({
-    email: '',
-    password: '',
+  const isDesktopApp =
+    typeof window !== 'undefined' &&
+    (window.location.protocol === 'file:' || /Electron/i.test(navigator.userAgent))
+  const [rememberEmail, setRememberEmail] = useState(() => {
+    if (!isDesktopApp) return false
+    try {
+      return localStorage.getItem('obe-remember-email-enabled') === 'true'
+    } catch {
+      return false
+    }
+  })
+  const [formData, setFormData] = useState(() => {
+    if (isDesktopApp) {
+      try {
+        const shouldRemember = localStorage.getItem('obe-remember-email-enabled') === 'true'
+        const savedEmail = shouldRemember ? localStorage.getItem('obe-remember-email') || '' : ''
+        return { email: savedEmail, password: '' }
+      } catch {
+        return { email: '', password: '' }
+      }
+    }
+    return { email: '', password: '' }
   })
   const [localError, setLocalError] = useState('')
 
@@ -162,11 +181,23 @@ export default function AuthCard() {
     }
 
     try {
+      const normalizedEmail = formData.email.trim().toLowerCase()
+      if (isDesktopApp) {
+        try {
+          if (rememberEmail) {
+            localStorage.setItem('obe-remember-email-enabled', 'true')
+            localStorage.setItem('obe-remember-email', normalizedEmail)
+          } else {
+            localStorage.removeItem('obe-remember-email-enabled')
+            localStorage.removeItem('obe-remember-email')
+          }
+        } catch {}
+      }
       await login({
-        email: formData.email.trim().toLowerCase(),
+        email: normalizedEmail,
         password: formData.password,
       })
-      setFormData({ email: '', password: '' })
+      setFormData({ email: isDesktopApp && rememberEmail ? normalizedEmail : '', password: '' })
     } catch {
       // handled through global auth message
     }
@@ -248,6 +279,32 @@ export default function AuthCard() {
                 </button>
               </div>
             </div>
+
+            {isDesktopApp && (
+              <label className="flex items-center gap-2 text-sm text-slate-600 cursor-pointer select-none -mt-1">
+                <input
+                  type="checkbox"
+                  checked={rememberEmail}
+                  onChange={(e) => {
+                    const checked = e.target.checked
+                    setRememberEmail(checked)
+                    try {
+                      if (checked) {
+                        localStorage.setItem('obe-remember-email-enabled', 'true')
+                        if (formData.email.trim()) {
+                          localStorage.setItem('obe-remember-email', formData.email.trim().toLowerCase())
+                        }
+                      } else {
+                        localStorage.removeItem('obe-remember-email-enabled')
+                        localStorage.removeItem('obe-remember-email')
+                      }
+                    } catch {}
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                />
+                <span>Remember email on this computer</span>
+              </label>
+            )}
 
             <button
               type="button"
