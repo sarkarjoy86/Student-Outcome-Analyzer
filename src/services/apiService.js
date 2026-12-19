@@ -238,30 +238,51 @@ async function fetchWithDefaults(url, options = {}) {
 
   const defaultOptions = getDefaultOptions();
 
-  // ── Per-request timeout (20s default) + limited local-dev retry ──────────
-  // A 20s AbortController prevents any single request from hanging forever.
-  // Local dev retries reduced from 10 → 3, with 800ms (not 1.2s) spacing.
+  // ── Per-request timeout (20s default, higher for AI ops) + limited local-dev retry ──
   const _timeoutMs = options._timeoutMs || 20000;
   const _timeoutCtrl = new AbortController();
-  const _timeoutId = setTimeout(() => _timeoutCtrl.abort(), _timeoutMs);
+  let _didTimeout = false;
+  const _timeoutId = setTimeout(() => {
+    _didTimeout = true;
+    const timeoutErr = new Error(`Request timed out after ${Math.round(_timeoutMs / 1000)}s. Please try again.`);
+    timeoutErr.name = 'TimeoutError';
+    _timeoutCtrl.abort(timeoutErr);
+  }, _timeoutMs);
   const _callerSignal = options.signal || null;
   if (_callerSignal) {
-    _callerSignal.addEventListener('abort', () => _timeoutCtrl.abort(), { once: true });
+    if (_callerSignal.aborted) {
+      clearTimeout(_timeoutId);
+      const abortErr = new Error('Request cancelled by user.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+    _callerSignal.addEventListener('abort', () => {
+      const abortErr = new Error('Request cancelled by user.');
+      abortErr.name = 'AbortError';
+      _timeoutCtrl.abort(abortErr);
+    }, { once: true });
   }
   const _isLocal = typeof window !== "undefined" &&
     (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
   let res;
   try {
+    const _fetchOpts = { ...options };
+    delete _fetchOpts._timeoutMs;
     for (let _attempt = 0; _attempt <= 3; _attempt++) {
       try {
         res = await fetch(url, {
           ...defaultOptions,
-          ...options,
-          headers: { ...defaultOptions.headers, ...(options.headers || {}) },
+          ..._fetchOpts,
+          headers: { ...defaultOptions.headers, ...(_fetchOpts.headers || {}) },
           signal: _timeoutCtrl.signal,
         });
         break;
       } catch (_err) {
+        if (_didTimeout) {
+          const timeoutErr = new Error(`Request timed out after ${Math.round(_timeoutMs / 1000)}s. Please try again.`);
+          timeoutErr.name = 'TimeoutError';
+          throw timeoutErr;
+        }
         if (_err.name === 'AbortError') throw _err;
         const _isConn = _err.message && (_err.message.includes("Failed to fetch") || _err.message.includes("ECONNREFUSED"));
         if (_isLocal && _isConn && _attempt < 3) {
@@ -968,6 +989,7 @@ export const apiService = {
       {
         method: "POST",
         body: JSON.stringify(payload),
+        _timeoutMs: 90000,
       },
       options
     );
@@ -979,6 +1001,7 @@ export const apiService = {
       {
         method: "POST",
         body: JSON.stringify(payload),
+        _timeoutMs: 120000,
       },
       options
     );
@@ -990,6 +1013,7 @@ export const apiService = {
       {
         method: "POST",
         body: JSON.stringify(payload),
+        _timeoutMs: 120000,
       },
       options
     );
@@ -1001,6 +1025,7 @@ export const apiService = {
       {
         method: "POST",
         body: JSON.stringify(payload),
+        _timeoutMs: 90000,
       },
       options
     );
@@ -1012,6 +1037,7 @@ export const apiService = {
       {
         method: "POST",
         body: JSON.stringify(payload),
+        _timeoutMs: 90000,
       },
       options
     );
